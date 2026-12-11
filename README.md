@@ -31,7 +31,9 @@ c.rect(20, 20, 160, 100, rx=8, fill="#3a7", stroke=pw.Stroke("black", width=2))
 c.circle(280, 80, 50, fill=pw.Color.from_floats(1.0, 0.2, 0.2, 0.8))
 c.line(20, 280, 380, 160, stroke=pw.Stroke("navy", width=3, cap="round", dash=(8, 4)))
 c.polygon([(200, 280), (240, 200), (280, 280)], fill="gold", stroke="black")
-c.path(pw.Path().move_to(300, 280).cubic_to(320, 180, 380, 300, 380, 200), fill=None, stroke="purple")
+c.path(
+    pw.Path().move_to(300, 280).cubic_to(320, 180, 380, 300, 380, 200), fill=None, stroke="purple"
+)
 
 with c.group(transform=pw.Affine.translate(100, 200) @ pw.Affine.rotate(-20), opacity=0.6):
     c.ellipse(0, 0, 60, 25, fill="steelblue")  # drawn rotated, at half opacity

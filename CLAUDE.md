@@ -46,4 +46,6 @@ and `uv sync --python 3.14` does not switch it back, because 3.14t satisfies
 - **No secrets, ever.** This is a public repo. Don't name files `secrets.*`
   (they are git-ignored on purpose).
 - ruff and ty must pass, and tests must pass on 3.14 and 3.14t, before a
-  change is done.
+  change is done. Before committing, run `uv run ruff format --check` with no
+  paths: ruff also formats Python code blocks in Markdown files (README,
+  docs), and CI checks the whole tree.
