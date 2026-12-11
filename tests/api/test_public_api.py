@@ -19,7 +19,7 @@ from pathlib import Path
 
 import pytest
 
-PUBLIC_MODULES: tuple[str, ...] = ("prawn",)
+PUBLIC_MODULES: tuple[str, ...] = ("prawn", "prawn.font", "prawn.svg")
 MANIFEST = Path(__file__).with_name("public_api.txt")
 
 

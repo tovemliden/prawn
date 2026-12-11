@@ -45,6 +45,7 @@ class prawn.Canvas()
     def rects(self, x: 'ColumnInput', y: 'ColumnInput', w: 'ColumnInput', h: 'ColumnInput', *, fill: 'BatchPaint' = INHERIT, stroke: 'BatchPaint' = INHERIT, stroke_width: 'float | None' = None, opacity: 'float' = 1.0, fill_opacity: 'float | Inherit' = INHERIT, stroke_opacity: 'float | Inherit' = INHERIT) -> 'RectBatch'
     def text(self, x: 'float', y: 'float', content: 'str', *, font_family: 'str' = 'sans-serif', size: 'float' = 16.0, anchor: 'TextAnchor | str' = <TextAnchor.START: 'start'>, baseline: 'TextBaseline | str' = <TextBaseline.ALPHABETIC: 'alphabetic'>, fill: 'PaintLike' = INHERIT, stroke: 'StrokeLike' = INHERIT, stroke_width: 'float | None' = None, opacity: 'float' = 1.0, fill_opacity: 'float | Inherit' = INHERIT, stroke_opacity: 'float | Inherit' = INHERIT) -> 'Text'
     def texts(self, x: 'ColumnInput', y: 'ColumnInput', text: 'Sequence[str]', *, font_family: 'str' = 'sans-serif', size: 'ColumnInput' = 16.0, anchor: 'TextAnchor | str' = <TextAnchor.START: 'start'>, baseline: 'TextBaseline | str' = <TextBaseline.ALPHABETIC: 'alphabetic'>, fill: 'BatchPaint' = INHERIT, stroke: 'BatchPaint' = INHERIT, stroke_width: 'float | None' = None, opacity: 'float' = 1.0, fill_opacity: 'float | Inherit' = INHERIT, stroke_opacity: 'float | Inherit' = INHERIT) -> 'TextBatch'
+    def to_svg(self, *, text: "Literal['text', 'outlines']" = 'text') -> 'str'
 class prawn.Circle()
     def __init__(self, cx: 'float', cy: 'float', r: 'float', *, style: 'Style' = Style(fill=INHERIT, stroke=INHERIT, fill_rule=INHERIT, opacity=1.0, fill_opacity=INHERIT, stroke_opacity=INHERIT)) -> 'None'
     attribute cx: member_descriptor
@@ -86,6 +87,26 @@ class prawn.Ellipse()
 class prawn.FillRule(StrEnum)
     NONZERO = 'nonzero'
     EVENODD = 'evenodd'
+class prawn.Font()
+    def __init__(self) -> 'None'
+    def advance(self, glyph_id: 'int') -> 'int'
+    property ascender
+    property cap_height
+    classmethod default(cls) -> 'Font'
+    property descender
+    property family
+    def glyph_bbox(self, glyph_id: 'int') -> 'BBox | None'
+    def glyph_id(self, char: 'str') -> 'int'
+    def glyph_outline(self, glyph_id: 'int') -> 'Path'
+    property line_gap
+    classmethod load(cls, source: 'str | os.PathLike[str] | bytes | bytearray | memoryview', *, limits: 'Limits | None' = None) -> 'Font'
+    def measure(self, text: 'str', size: 'float', *, kerning: 'bool' = True, ligatures: 'bool' = True) -> 'TextMetrics'
+    property num_glyphs
+    property outline_format
+    def shape(self, text: 'str', size: 'float | None' = None, *, kerning: 'bool' = True, ligatures: 'bool' = True) -> 'tuple[ShapedGlyph, ...]'
+    def text_path(self, text: 'str', size: 'float', x: 'float' = 0.0, y: 'float' = 0.0, *, anchor: 'TextAnchor | str' = <TextAnchor.START: 'start'>, baseline: 'TextBaseline | str' = <TextBaseline.ALPHABETIC: 'alphabetic'>, kerning: 'bool' = True, ligatures: 'bool' = True) -> 'Path'
+    property units_per_em
+    property x_height
 class prawn.Group()
     def __init__(self, children: 'Iterable[Node]' = (), *, transform: 'Affine' = Affine(a=1.0, b=0.0, c=0.0, d=1.0, e=0.0, f=0.0), style: 'Style' = Style(fill=INHERIT, stroke=INHERIT, fill_rule=INHERIT, opacity=1.0, fill_opacity=INHERIT, stroke_opacity=INHERIT)) -> 'None'
     attribute children: member_descriptor
@@ -98,12 +119,13 @@ prawn.INHERIT: Inherit
 class prawn.Inherit(Enum)
     INHERIT = 'inherit'
 class prawn.Limits()
-    def __init__(self, *, max_depth: 'int' = 256, max_path_segments: 'int' = 10000000, max_batch_length: 'int' = 100000000, max_document_nodes: 'int' = 10000000, max_text_length: 'int' = 1000000, max_svg_bytes: 'int' = 268435456, max_font_bytes: 'int' = 67108864) -> 'None'
+    def __init__(self, *, max_depth: 'int' = 256, max_path_segments: 'int' = 10000000, max_batch_length: 'int' = 100000000, max_document_nodes: 'int' = 10000000, max_text_length: 'int' = 1000000, max_svg_bytes: 'int' = 268435456, max_font_bytes: 'int' = 67108864, max_lowered_vertices: 'int' = 100000000) -> 'None'
     staticmethod current() -> 'Limits'
     attribute max_batch_length: member_descriptor
     attribute max_depth: member_descriptor
     attribute max_document_nodes: member_descriptor
     attribute max_font_bytes: member_descriptor
+    attribute max_lowered_vertices: member_descriptor
     attribute max_path_segments: member_descriptor
     attribute max_svg_bytes: member_descriptor
     attribute max_text_length: member_descriptor
@@ -250,3 +272,46 @@ class prawn.UnsupportedFeatureError(PrawnError)
 class prawn.ValidationError(PrawnError, ValueError)
     def __init__(self, message: 'str', path: 'str' = '') -> 'None'
 prawn.__version__: str
+module prawn.font
+module prawn.svg
+class prawn.font.Font()
+    def __init__(self) -> 'None'
+    def advance(self, glyph_id: 'int') -> 'int'
+    property ascender
+    property cap_height
+    classmethod default(cls) -> 'Font'
+    property descender
+    property family
+    def glyph_bbox(self, glyph_id: 'int') -> 'BBox | None'
+    def glyph_id(self, char: 'str') -> 'int'
+    def glyph_outline(self, glyph_id: 'int') -> 'Path'
+    property line_gap
+    classmethod load(cls, source: 'str | os.PathLike[str] | bytes | bytearray | memoryview', *, limits: 'Limits | None' = None) -> 'Font'
+    def measure(self, text: 'str', size: 'float', *, kerning: 'bool' = True, ligatures: 'bool' = True) -> 'TextMetrics'
+    property num_glyphs
+    property outline_format
+    def shape(self, text: 'str', size: 'float | None' = None, *, kerning: 'bool' = True, ligatures: 'bool' = True) -> 'tuple[ShapedGlyph, ...]'
+    def text_path(self, text: 'str', size: 'float', x: 'float' = 0.0, y: 'float' = 0.0, *, anchor: 'TextAnchor | str' = <TextAnchor.START: 'start'>, baseline: 'TextBaseline | str' = <TextBaseline.ALPHABETIC: 'alphabetic'>, kerning: 'bool' = True, ligatures: 'bool' = True) -> 'Path'
+    property units_per_em
+    property x_height
+class prawn.font.FontError(PrawnError, ValueError)
+class prawn.font.MissingGlyphWarning(UserWarning)
+class prawn.font.ShapedGlyph(tuple)
+    attribute cluster: _tuplegetter
+    attribute glyph_id: _tuplegetter
+    attribute x_advance: _tuplegetter
+    attribute x_offset: _tuplegetter
+    attribute y_offset: _tuplegetter
+class prawn.font.TextMetrics()
+    def __init__(self, width: 'float', ascent: 'float', descent: 'float', bbox: 'BBox | None') -> 'None'
+    attribute ascent: member_descriptor
+    attribute bbox: member_descriptor
+    attribute descent: member_descriptor
+    attribute width: member_descriptor
+def prawn.font.get(name: 'str') -> 'Font'
+def prawn.font.register(font: 'Font', name: 'str | None' = None) -> 'None'
+class prawn.svg.SvgWarning(UserWarning)
+    def __init__(self, location: 'str', message: 'str') -> 'None'
+def prawn.svg.parse(data: 'str | Buffer', *, strict: 'bool' = True, limits: 'Limits | None' = None) -> 'Document'
+def prawn.svg.parse_with_warnings(data: 'str | Buffer', *, limits: 'Limits | None' = None) -> 'tuple[Document, list[SvgWarning]]'
+def prawn.svg.to_svg(doc: 'Document', *, text: "Literal['text', 'outlines']" = 'text') -> 'str'

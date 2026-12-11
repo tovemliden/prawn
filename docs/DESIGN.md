@@ -236,8 +236,8 @@ exists is valid. Rules:
   Batch validation runs as one vectorized pass over the column, which a
   native backend can later accelerate. There is no per-item Python object.
 - Limits that guard against hostile input: maximum document size (nodes),
-  nesting depth, path segments, batch length, text length, SVG bytes and
-  font bytes. They are configurable through `prawn.Limits`, with sane
+  nesting depth, path segments, batch length, text length, SVG bytes,
+  font bytes and the vertices one lowering call may generate. They are configurable through `prawn.Limits`, with sane
   defaults. The limits in effect come from a context variable (per thread
   and per task): `with pw.Limits(max_depth=16).use(): ...` sets them for a
   block, and `Canvas(..., limits=...)` for one canvas.
@@ -253,18 +253,127 @@ validation dominates, we add a trusted fast path for batches only.
 
 ### 4.5 SVG I/O (`prawn.svg`)
 
+```python
+svg: str = pw.svg.to_svg(doc)  # also Canvas.to_svg()
+doc = pw.svg.parse(svg_text_or_bytes, strict=True, limits=None)
+doc, warnings = pw.svg.parse_with_warnings(data, limits=None)  # always lenient
+```
+
 - **Writer.** Deterministic output: stable attribute order, shortest
   round-trip float formatting (`repr`), and no timestamps. This makes SVG
-  output usable for golden tests.
-- **Reader.** It is built on `xml.etree` with hardening: documents containing
-  `<!DOCTYPE` or entity declarations are rejected before parsing (this guards
-  against XXE and billion-laughs attacks without `defusedxml`), external
-  references are never fetched, and the `Limits` apply.
-- **Strictness.** With `strict=True` (the default), any unsupported element,
-  attribute or value raises `UnsupportedFeatureError`. With `strict=False`,
-  unsupported parts are dropped and reported in a returned list of warnings.
+  output usable for golden tests. Details:
+  - Attributes come in a fixed order per element: geometry, then text
+    properties, then style (`fill fill-opacity fill-rule stroke stroke-width
+    stroke-linecap stroke-linejoin stroke-miterlimit stroke-dasharray
+    stroke-dashoffset stroke-opacity opacity`). Unspecified (`INHERIT`)
+    properties are omitted, `None` paint is `"none"`. Numbers are `repr`
+    with a trailing `.0` dropped (`1`, `0.5`, `1e+20`; both zeros are `0`).
+    Colors are `#rrggbb`, or `#rrggbbaa` when not opaque.
+  - Transforms are `translate(e f)` for pure translations, otherwise
+    `matrix(a b c d e f)`. Path data uses absolute commands only.
+  - A `Stroke` writes only the geometry properties that differ from the
+    values an SVG viewer would inherit at that element, except that a
+    `Stroke` whose paint is `INHERIT` always writes `stroke-width`, which is
+    how the reader tells it apart from an unspecified stroke. In SVG each
+    stroke property inherits on its own, while a model `Stroke` carries its
+    whole geometry (`Stroke("red")` inside a group with `Stroke(INHERIT, 2)`
+    has width 1, as lowering draws it), so the writer writes `stroke-width="1"`
+    there and the reader fills properties an element does not set from the
+    inherited ones. Both sides then agree with SVG viewers.
+  - `Document.background` is a first child `<rect data-prawn-background="true">`
+    covering the viewBox (or the canvas), so every viewer shows it. The
+    reader takes it as the background only in exactly that form (first child
+    of the root, `x y width height` covering the viewBox or canvas, and
+    nothing but a `fill` color); any other marked rect is an ordinary `Rect`
+    and the marker is reported as unsupported.
+  - The viewBox width and height are chosen so that `x0 + width == x1`
+    exactly in float64, so the `BBox` survives the round trip.
+  - Batches are `<g data-prawn-batch="circle|line|rect|polyline|text">`
+    holding plain elements. The shared style (and, for text, `font-family`,
+    `text-anchor`, `dominant-baseline`) is on the group; each item has its
+    geometry and its per-item `fill`/`stroke` color. **Batch opacity applies
+    to the batch as a whole**, like a group's opacity (a layer when several
+    items overlap, §6), so it is written on the group, as lowering draws it.
+    An empty batch also writes `data-prawn-colors="fill stroke"` (which
+    per-item color columns exist) on the group, since it has no items to
+    carry them.
+  - `Text` is `<text>` with escaped content; `xml:space="preserve"` is added
+    when the content would change under SVG whitespace collapsing.
+    `to_svg(text="outlines")` (also `Canvas.to_svg(text=...)`) writes the
+    glyph outlines instead: a `Text` becomes a `<path>` with its style, a
+    `TextBatch` a `<g>` with the batch style holding one `<path>` per label
+    (with its per-item colors), and text that draws nothing is left out.
+    Fonts are resolved through the `prawn.font` registry, so an unknown
+    `font_family` raises `FontError`; the default output never looks at fonts.
+  - The writer uses an explicit stack, so deep documents cannot hit
+    Python's recursion limit.
+- **Reader.** It is built directly on the stdlib's expat binding
+  (`pyexpat`, the parser under `xml.etree`) so the model can be built while
+  streaming: no intermediate element tree, no recursion, and limits are
+  checked as the document grows. Hardening:
+  - The input size is checked against `Limits.max_svg_bytes` first. Bytes
+    are decoded by prawn (UTF-8, UTF-16 with BOM, or ISO-8859-1 when
+    declared; anything else is rejected), so the next check sees the real
+    text even for UTF-16 input.
+  - Any `<!DOCTYPE` or `<!ENTITY` in the text is rejected before parsing
+    (this guards against XXE and billion-laughs attacks without
+    `defusedxml`; the price is that such a string inside a comment is
+    rejected too). As a second line of defense the expat handlers for
+    doctype, entity and external-entity declarations raise, and parameter
+    entity parsing is off.
+  - Nothing is ever fetched: `<use>`, `<image>`, `href` and `url(...)` are
+    unsupported.
+  - `Limits` are enforced during streaming: nesting depth (also below
+    unsupported, skipped elements), node count (every element outside a
+    batch counts), batch length, text length and path segments. A limit
+    violation is an `SvgParseError` in both modes, as is malformed XML.
+- **Supported subset.** Root `<svg>` (`width`, `height` default to the
+  viewBox size; `viewBox`; `version`; `preserveAspectRatio="xMidYMid
+  meet"`), `<g>`, the shape elements of §4.1 and `<text>` (character data
+  only; no `<tspan>`, no coordinate lists). Style properties may be
+  presentation attributes or `style=""` declarations (which win); CSS
+  comments, escapes and `!important` are unsupported. Lengths are plain
+  numbers or `px`. Numbers follow the SVG grammar exactly (no `nan`, `inf`,
+  `1_000` or non-ASCII digits; overflow to infinity is an error).
+  Transform lists and the full path data grammar are supported (relative
+  commands, implicit repeated commands, numbers and arc flags without
+  separators such as `a1 1 0 00 1 1`); negative arc radii are made
+  positive, as SVG specifies. Opacities may be percentages and are clamped
+  to [0, 1]; `stroke-dasharray` of all zeros means solid; `inherit` means
+  "not specified" (for the text properties too); `dominant-baseline="auto"`
+  is `alphabetic`.
+  Faithful rewrites that need no warning: a `transform` on a shape wraps the
+  shape in a `Group`; style on the root `<svg>` wraps the children in a
+  `Group`; `transform` on a batch group wraps the batch in a `Group`, and
+  `opacity` on it is the batch's opacity. `<text>` content is whitespace-collapsed as
+  in SVG 1.1 unless `xml:space="preserve"`, in which case it is kept
+  verbatim (SVG 1.1 would turn newlines into spaces; prawn keeps them so
+  `Text.content` round-trips). Text inside other elements is ignored if it
+  is whitespace, else unsupported. `font-family` is not checked against the
+  registered fonts: every valid `Document` round-trips, whatever family its
+  text names, and the family is resolved when text is lowered or written
+  as outlines (§4.6).
+- **Strictness.** With `strict=True` (the default), valid SVG outside the
+  subset (an element, attribute, property, unit or value) raises
+  `UnsupportedFeatureError`; malformed values (bad numbers, colors,
+  transforms, path data) raise `SvgParseError`. Messages start with a
+  location such as `/svg/g[1]/circle[0]@r` (element names with their index
+  among the parent's element children, then the attribute). With
+  `strict=False`, unsupported or malformed parts are dropped (an attribute
+  falls back to its default; an unsupported element is skipped with its
+  subtree; path data keeps the segments before the first error, as SVG
+  renders them) and each drop is reported as a `prawn.svg.SvgWarning`
+  (a `UserWarning` with `location` and `message`). `parse(strict=False)`
+  issues them through `warnings.warn`; `parse_with_warnings` returns them as
+  a list. To bound memory on hostile input, at most 1000 warnings are kept
+  (then one more says how many were not reported), and messages that quote
+  input values are cut to 300 characters. A marked batch group that cannot be coalesced (a foreign element,
+  `fill="none"` on an item, per-item colors on only some items, an item with
+  an `opacity` of its own, or values the batch rejects) is an error in strict
+  mode and becomes an ordinary `Group` of individual nodes in lenient mode.
 - **Round-trip property.** `parse(to_svg(doc)) == doc` for every valid
-  `doc`. This is tested property-based (§9.1).
+  `doc`. This is tested property-based (§9.1), and `to_svg(parse(s)) == s`
+  for writer output.
 
 ### 4.6 Text
 
@@ -312,7 +421,8 @@ m = font.measure("Δt = 3.2 ms", size=14)  # width, ascent, descent, bbox
    `cmap`, `head`, `hhea`, `hmtx`, `maxp`, `loca`/`glyf` (TrueType quadratic
    outlines), `CFF` (cubic outlines), `kern`/`GPOS` (kerning) and `GSUB`
    (ligatures) tables. Fonts are untrusted input: every offset and length is
-   bounds-checked, and `Limits` cap glyph counts and table sizes.
+   bounds-checked, `Limits.max_font_bytes` caps the file size, and fixed
+   internal caps bound the work per glyph (details below).
 2. *Shaping*: characters → glyph IDs and positions (mapping, kerning,
    standard ligatures).
 3. *Lowering*: glyph outlines become paths, which follow the normal
@@ -324,11 +434,100 @@ m = font.measure("Δt = 3.2 ms", size=14)  # width, ascent, descent, bbox
    analytic anti-aliasing. That keeps every backend consistent and is how
    most modern renderers work at plot-label sizes.
 
+**`prawn.font` (M4.5).** Public names: `Font`, `FontError`,
+`MissingGlyphWarning`, `ShapedGlyph`, `TextMetrics`, `get`, `register`.
+
+- The bundled font is the static, unhinted Noto Sans Regular TTF from
+  notofonts (`src/prawn/font/data/`, with its `OFL.txt`; about 430 kB). It
+  is parsed on the first `Font.default()` call (about 60 ms) and shared.
+- `Font.load(path_or_bytes, *, limits=None)` accepts `.ttf` (glyf) and
+  `.otf` (CFF 1, name-keyed or CID-keyed). Collections (`.ttc`), WOFF/WOFF2
+  and CFF2 are rejected with `FontError`. Directory and basic tables
+  (`head hhea maxp hmtx cmap name OS/2`, the `loca` index, the CFF INDEX
+  headers) are validated at load; glyph outlines and layout tables are
+  parsed on first use and cached per font, so a corrupt glyph raises
+  `FontError` when it is first used.
+- `FontError(PrawnError, ValueError)` is defined in `prawn.font`, not in
+  `prawn.errors`. Bad arguments (a glyph id out of range, a negative size)
+  are `ValidationError`.
+- Coordinates: `glyph_outline(gid)` is a `prawn.Path` in font units, y up
+  (`M L Q Z` for TrueType, `M L C Z` for CFF); `glyph_bbox` is its exact
+  (curve-extrema) box. `shape(text, size=None)` returns `ShapedGlyph`
+  (glyph id, cluster, x advance, x/y offset; y up as in OpenType), in font
+  units or scaled by `size / units_per_em`. `measure(text, size)` returns
+  `TextMetrics(width, ascent, descent, bbox)`: ascent and descent are both
+  positive (hhea, or OS/2 typo metrics when `USE_TYPO_METRICS` is set), and
+  the ink bbox is in SVG's y-down space with the baseline origin at (0, 0),
+  `None` for blank text. `text_path(text, size, x, y, *, anchor, baseline)`
+  is the outline of a whole string in y-down user space, placed at `(x, y)`
+  as SVG's `text-anchor` and `dominant-baseline` place it, ready for the
+  lowering pass. `anchor` shifts by the advance width (`middle`: half,
+  `end`: all of it). `baseline` puts a line of the font at `y`:
+  `alphabetic` the baseline, `text-top` / `text-bottom` the ascender /
+  descender line (the `measure` ascent and descent), `central` halfway
+  between them, `middle` half the x-height above the baseline (OS/2;
+  x-height = em/2 without it), `hanging` 0.8 of the ascender (fonts carry
+  no hanging baseline outside the `BASE` table, which is not read).
+- Shaping: cmap (format 12 preferred, then format 4) → GSUB `liga`
+  (lookup type 4 and extension type 7) → GPOS `kern` pair adjustment (type
+  2, formats 1 and 2, and extension type 9). If GPOS has no `kern` feature,
+  the `kern` table (format 0, horizontal) is used instead. Features come
+  from the default LangSys of `DFLT`, `latn`, `grek` and `cyrl`. Lookup
+  flags IgnoreBase/IgnoreLigatures/IgnoreMarks are honored via GDEF glyph
+  classes; mark filtering sets and other lookup types are not applied.
+  Cross-checked against HarfBuzz on the bundled font (glyph ids, advances
+  and offsets agree for random Latin/Greek/Cyrillic strings).
+- Missing characters map to glyph 0 (`.notdef`) and one
+  `MissingGlyphWarning` (a `UserWarning`) per call lists them.
+- Hardening: composite glyphs nest at most 16 deep, cycles are rejected,
+  and one glyph may expand to at most 2^18 points plus components; CFF
+  subroutines nest at most 10 deep (the Type 2 limit), the argument stack
+  holds 48 values, and one glyph runs at most 200,000 charstring operators.
+  Deprecated CFF arithmetic operators and `seac` raise `FontError`. CFF
+  INDEXes are opened in O(1) (header, first and last offset) and each item's
+  offsets are checked when it is read; a CID font's per-Font-DICT local
+  subroutines are parsed when a glyph first needs them. Subroutines are
+  interpreted in place, never copied. Overlapping layout tables (many
+  lookups, subtables or ligatures at one offset) are bounded by two
+  budgets: parsing GSUB/GPOS/GDEF may read at most 2^16 plus half their
+  byte size in array entries and references (subtables and coverage/class
+  tables at one offset are parsed once), and one shaping call may do at
+  most 2^16 + 128 per glyph subtable probes and component comparisons;
+  exceeding either raises `FontError`. Ligature substitution is linear in
+  the text length. Cached outlines and `Path`s are capped at 2^22 segments
+  per font (beyond that they are rebuilt on use), and `text_path` checks
+  `Limits.max_path_segments` before building the path. A glyph count
+  beyond 65535 cannot be expressed by the format, so there is no separate
+  glyph-count limit.
+- Thread safety: a `Font` is immutable; its caches are per-font dicts
+  (single atomic reads and writes, benign duplicate work on a race) and a
+  lock where one shared object must win or a shared count is updated (the
+  lazy layout tables, cached outlines and `Path`s, the default font, the
+  registry).
+- Registry: `register(font, name=None)` (default name: `font.family`) and
+  `get(name)`. Names match case-insensitively; `get` also takes a CSS-style
+  list (`"'My Font', sans-serif"`) and returns the first registered entry.
+  The bundled font answers to `Noto Sans` and to `sans-serif`, the default
+  `Text.font_family`. Unknown names raise `FontError`.
+
 The SVG reader accepts `<text>` with prawn's supported attributes
 (`x`, `y`, `font-family`, `font-size`, `text-anchor`,
 `dominant-baseline`, fill and stroke). `font-family` resolves only to the
-bundled font or fonts the caller registered; anything else is an error in
-strict mode.
+bundled font or fonts the caller registered. It is resolved when text is
+lowered or written as outlines, where an unknown family raises `FontError`;
+the reader itself accepts any family, so that `parse(to_svg(doc)) == doc`
+holds for every valid document (the model accepts any family name, and the
+registry can change between writing and reading). Text that paints nothing
+(no visible fill or stroke) never resolves its font.
+
+**Lowering text** (`prawn.lower.text`): a `Text` becomes
+`Font.text_path(content, size, x, y, anchor=..., baseline=...)`, painted
+exactly as a `PathShape` with the node's style. A `TextBatch` is like a
+group of such paths: per-item `fill_colors` / `stroke_colors` replace the
+fill and stroke paint of each label (the stroke geometry comes from the
+batch style), all labels go into one `FillPolygons` op, and the batch
+opacity is a layer when more than one label draws something (folded into
+the colors for one). Empty labels and labels of size 0 draw nothing.
 
 ### 4.7 Extension points (post-v1)
 
@@ -346,22 +545,45 @@ backend-independent way:
 1. **Resolve.** Inherited style, opacity and the CTM (current transform
    matrix) are resolved for each node.
 2. **Flatten.** Béziers and arcs become line segments, using the transform
-   and a flattening tolerance (default 0.1 device pixel).
+   and a flattening tolerance (default 0.1 device pixel). Flattening runs in
+   user space with the tolerance divided by the transform's largest
+   singular value, so the bound holds in device space.
 3. **Stroke.** Strokes are expanded into fill polygons: joins, caps, dashes
-   and miter limit. They are filled with nonzero.
+   and miter limit. They are filled with nonzero. Stroking happens in user
+   space and the outline is transformed afterwards, so stroke widths are
+   correct under non-uniform scales and skews. The outline is a union of
+   positively oriented pieces (segment quads, join and cap pieces); joins
+   inside a flattened curve are round, since the true path has no corner
+   there.
 4. **Emit ops** into a `DisplayList`:
-   - `FillPolygons(edges, fill_rule, color)`: the generic op. Every backend
-     must support it.
+   - `FillPolygons(items)`: the generic op. Every backend must support it.
+     Each item is a set of contours with one color and fill rule; items are
+     painted in order, so a whole fallback batch is one op.
    - Specialized batch ops: `Circles`, `Lines`, `Rects` and `Polylines`,
      carrying columnar float32 arrays in device space plus per-item or shared
-     colors.
+     colors (straight-alpha RGBA8, opacities already applied).
+   - `LayerBegin(opacity)` / `LayerEnd` for group opacity that cannot be
+     folded into colors (§6): a group with several children, a batch with
+     several items, or a shape with both fill and stroke.
+
+`Text` and `TextBatch` become glyph-outline paths through `prawn.font`
+(§4.6) and follow the same route; a specialized `Glyphs` op is future work.
+
+What one call may generate is bounded by `Limits.max_lowered_vertices`
+(default 10^8): every curve, arc, round join or cap and dash pattern is
+charged to a per-call budget before its vertices are made, and exceeding it
+raises `DisplayListError`. The specialized batch ops flatten nothing and are
+not charged.
 
 ### 5.1 Capability negotiation
 
 Each backend declares the ops it handles natively, for example
 `{"FillPolygons", "Circles", "Lines"}`. The lowering pass **falls back** for
 any op a backend lacks: a `Circles` op becomes `FillPolygons` (circles
-flattened to polygons). So a new backend is correct as soon as it implements
+flattened to polygons). It also falls back when a batch op cannot describe
+the batch exactly in device space: circles, lines and polylines need a
+similarity transform, rects an axis-aligned one (and mitered stroke
+corners), polylines no fill, and no batch op takes dashed strokes. So a new backend is correct as soon as it implements
 `FillPolygons`, and it gets faster op by op. Fallback and native rendering of
 the same scene must agree within tolerance, and the conformance suite tests
 this.
@@ -369,9 +591,11 @@ this.
 ### 5.2 Display list format
 
 The display list is a flat, documented binary layout (header + op stream +
-float32 and uint8 buffers). Rust and GL backends get it as memoryviews with
-no copying or per-op Python calls. Its format is internal and versioned. It
-is *not* part of the public API.
+float32, uint32 and uint8 buffers). Rust and GL backends get it as
+memoryviews with no copying or per-op Python calls. Its format is internal
+and versioned. It is *not* part of the public API. The exact layout, the
+op semantics and the validation that native code must perform are in
+[DISPLAYLIST.md](DISPLAYLIST.md).
 
 ---
 
@@ -535,7 +759,10 @@ still open (§12).
 ### 9.5 Freezing the API
 
 `tests/api/` holds a checked-in manifest of every public name and its
-signature (generated with `inspect`). The test fails on any difference. A
+signature (generated with `inspect`) in the public modules `prawn`,
+`prawn.font` and `prawn.svg` (`import prawn` also imports the latter two;
+`prawn.Font` is `prawn.font.Font`). `prawn.lower` and `prawn.model` are
+internal. The test fails on any difference. A
 deliberate API change updates the manifest in the same PR, which makes every
 API change visible in review. From 1.0 on, the project follows semantic
 versioning: removals and breaking changes only in a major version.
@@ -562,11 +789,12 @@ versioning: removals and breaking changes only in a major version.
 | Milestone | Scope | Exit criteria |
 |---|---|---|
 | **M0** Scaffold ✅ | pyproject (uv), layout, CI, ruff, ty, API manifest test, secret scan, this doc | CI green on an empty package |
-| **M1** Model | colors, geometry, nodes, batches, validation, limits, errors | Accept/reject tables pass |
-| **M2** SVG I/O | writer, hardened reader, strict/lenient modes | Round-trip property passes; hostile-input suite passes |
-| **M3** Lowering | resolve, flatten, stroke, dash, display list | Geometry property tests pass |
+| **M1** Model ✅ | colors, geometry, nodes, batches, validation, limits, errors | Accept/reject tables pass |
+| **M2** SVG I/O ✅ | writer, hardened reader, strict/lenient modes | Round-trip property passes; hostile-input suite passes |
+| **M3** Lowering ✅ | resolve, flatten, stroke, dash, display list | Geometry property tests pass |
 | **M4** Reference rasterizer | `Image`, PNG, sparse-scanline AA, analytic circles | Area invariants pass; goldens generated and reviewed |
-| **M4.5** Text | font parsing (glyf, CFF), shaping, `Text` node, `measure()`, SVG `<text>` and outline output | Text conformance scenes pass; hostile-font suite passes |
+| **M4.5** Text (partly done) | font parsing (glyf, CFF), shaping, `Text` node, `measure()`, SVG `<text>` and outline output | Text conformance scenes pass; hostile-font suite passes |
+| | *M4.5 status:* done: `prawn.font` (parsing, shaping, `measure`, `text_path`; hostile-font and HarfBuzz cross-check suites pass), text lowering to `FillPolygons`, `to_svg(text="outlines")`. Open: text conformance scenes (need the M4 rasterizer), the `Glyphs` op, `Canvas.text(font=...)` | |
 | **M5** API freeze candidate (0.9) | benchmarks, docs, examples | API manifest locked for review |
 | **M6** `rust` | scalar port + batch kernels, multithreaded | Full conformance suite passes |
 | **M7** `rust-avx512` | SIMD kernels | Conformance passes; benchmark speedup vs. `rust` |

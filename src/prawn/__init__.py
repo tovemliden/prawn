@@ -7,6 +7,10 @@ must be deliberate (see docs/DESIGN.md, section 9.5).
 
 from importlib.metadata import version as _version
 
+# The public submodules prawn.font and prawn.svg are imported so that
+# ``pw.svg.parse(...)`` works after a plain ``import prawn``. Importing
+# prawn.font does not load the bundled font (that happens on first use).
+from prawn import font, svg
 from prawn.canvas import Canvas
 from prawn.color import Color
 from prawn.errors import (
@@ -16,6 +20,7 @@ from prawn.errors import (
     UnsupportedFeatureError,
     ValidationError,
 )
+from prawn.font import Font
 from prawn.geometry import Affine, BBox, Point
 from prawn.limits import Limits
 from prawn.model import (
@@ -63,6 +68,7 @@ __all__ = [
     "Document",
     "Ellipse",
     "FillRule",
+    "Font",
     "Group",
     "Inherit",
     "Limits",
@@ -92,4 +98,6 @@ __all__ = [
     "UnsupportedFeatureError",
     "ValidationError",
     "__version__",
+    "font",
+    "svg",
 ]
