@@ -360,3 +360,85 @@ def limits() -> st.SearchStrategy[pw.Limits]:
     return st.fixed_dictionaries({}, optional={f.name: pos for f in fields(pw.Limits)}).map(
         lambda kw: pw.Limits(**kw)
     )
+
+
+# --- SVG I/O (M2) -------------------------------------------------------------
+
+xml_texts = st.text(
+    alphabet=st.one_of(
+        st.sampled_from(" \t\n\r&<>\"']]>"),
+        st.characters(blacklist_categories=("Cc", "Cs"), blacklist_characters="￾￿"),
+    ),
+    max_size=20,
+)
+"""Text content heavy on whitespace and XML metacharacters (all valid in the model)."""
+
+
+def xml_text_nodes() -> st.SearchStrategy[pw.Text]:
+    return st.builds(pw.Text, coords, coords, xml_texts, style=styles())
+
+
+@st.composite
+def xml_text_batches(draw: st.DrawFn) -> pw.TextBatch:
+    n = draw(st.integers(0, 6))
+    return pw.TextBatch(
+        x=draw(st.lists(coords, min_size=n, max_size=n)),
+        y=0,
+        texts=draw(st.lists(xml_texts, min_size=n, max_size=n)),
+        size=draw(_column(n, st.floats(0, 500))),
+    )
+
+
+def svg_documents() -> st.SearchStrategy[pw.Document]:
+    """Documents for SVG round trips: ``documents()`` plus whitespace-heavy text."""
+    size = st.floats(min_value=1e-3, max_value=1e5, allow_nan=False)
+    extra = st.one_of(xml_text_nodes(), xml_text_batches())
+    return st.one_of(
+        documents(),
+        st.builds(pw.Document, size, size, children=st.lists(extra, max_size=4)),
+    )
+
+
+# Any float the model accepts, including extremes, subnormals and -0.0.
+extreme_floats = st.floats(allow_nan=False, allow_infinity=False)
+extreme_lengths = st.floats(min_value=0, allow_nan=False, allow_infinity=False)
+
+svg_font_families = st.text(
+    alphabet=st.one_of(
+        st.sampled_from(" &<>\"';:,"),
+        st.characters(blacklist_categories=("Cc", "Cs"), blacklist_characters="￾￿"),
+    ),
+    min_size=1,
+    max_size=12,
+).filter(lambda s: bool(s.strip()))
+"""Font family names heavy on XML and CSS metacharacters (all valid in the model)."""
+
+
+def extreme_svg_documents() -> st.SearchStrategy[pw.Document]:
+    """Small documents with extreme coordinates and odd font family names."""
+    text = st.builds(
+        pw.Text,
+        extreme_floats,
+        extreme_floats,
+        xml_texts,
+        font_family=svg_font_families,
+        size=extreme_lengths,
+    )
+    leaf = st.one_of(
+        text,
+        st.builds(pw.Circle, extreme_floats, extreme_floats, extreme_lengths),
+        st.builds(pw.Line, extreme_floats, extreme_floats, extreme_floats, extreme_floats),
+        st.builds(
+            pw.CircleBatch,
+            cx=st.lists(extreme_floats, max_size=4),
+            cy=extreme_floats,
+            r=extreme_lengths,
+        ),
+        st.builds(
+            lambda xs, fam: pw.TextBatch(x=xs, y=0, texts=["a"] * len(xs), font_family=fam),
+            st.lists(extreme_floats, max_size=3),
+            svg_font_families,
+        ),
+    )
+    size = st.floats(min_value=5e-324, allow_nan=False, allow_infinity=False)
+    return st.builds(pw.Document, size, size, children=st.lists(leaf, max_size=4))

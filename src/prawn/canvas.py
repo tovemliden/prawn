@@ -10,7 +10,7 @@ A Canvas is a plain mutable object: use one per thread (or lock it).
 from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal
 
 from prawn._validate import instance, reroot
 from prawn.color import Color
@@ -560,6 +560,12 @@ class Canvas:
         self._current().append(g)
 
     # --- result ---
+
+    def to_svg(self, *, text: Literal["text", "outlines"] = "text") -> str:
+        """The document drawn so far as SVG text (see ``prawn.svg.to_svg``)."""
+        from prawn.svg import to_svg
+
+        return to_svg(self.document, text=text)
 
     @property
     def document(self) -> Document:

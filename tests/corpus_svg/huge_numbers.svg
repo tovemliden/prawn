@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1e308" height="1e308" viewBox="-1e308 -1e308 1e308 1e308">
+  <circle cx="1e308" cy="-1e308" r="1e308"/>
+  <rect width="1e309" height="NaN"/>
+  <g transform="scale(1e308) scale(1e308)"><circle r="1"/></g>
+  <polyline points="1e308,1e308 -1e308,-1e308 inf,0"/>
+</svg>

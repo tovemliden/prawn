@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">
+  <path d="L 1 1"/>
+  <path d="M 1"/>
+  <path d="M 0 0 A 1 1 0 2 0 1 1"/>
+  <path d="M 0 0 L nan nan"/>
+  <path d="M 1e999 0"/>
+  <path d="M 0 0 Z 1 2"/>
+  <path d="M0,0,"/>
+</svg>

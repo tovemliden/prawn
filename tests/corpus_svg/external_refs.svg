@@ -1,0 +1,9 @@
+<?xml version="1.0"?>
+<?xml-stylesheet href="http://127.0.0.1:1/style.css"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="10" height="10">
+  <image xlink:href="http://127.0.0.1:1/x.png" width="10" height="10"/>
+  <use href="file:///etc/passwd#x"/>
+  <circle r="1" fill="url(http://127.0.0.1:1/x.svg#g)"/>
+  <style>@import url(http://127.0.0.1:1/x.css);</style>
+  <foreignObject><iframe xmlns="http://www.w3.org/1999/xhtml" src="http://127.0.0.1:1/"/></foreignObject>
+</svg>
