@@ -43,6 +43,7 @@ class prawn.Canvas()
     def polylines(self, x: 'ColumnInput', y: 'ColumnInput', counts: 'Sequence[int] | Any', *, fill: 'BatchPaint' = INHERIT, stroke: 'BatchPaint' = INHERIT, stroke_width: 'float | None' = None, opacity: 'float' = 1.0, fill_opacity: 'float | Inherit' = INHERIT, stroke_opacity: 'float | Inherit' = INHERIT) -> 'PolylineBatch'
     def rect(self, x: 'float', y: 'float', w: 'float', h: 'float', *, rx: 'float' = 0.0, ry: 'float | None' = None, fill: 'PaintLike' = INHERIT, stroke: 'StrokeLike' = INHERIT, stroke_width: 'float | None' = None, opacity: 'float' = 1.0, fill_rule: 'FillRule | str | Inherit' = INHERIT, fill_opacity: 'float | Inherit' = INHERIT, stroke_opacity: 'float | Inherit' = INHERIT) -> 'Rect'
     def rects(self, x: 'ColumnInput', y: 'ColumnInput', w: 'ColumnInput', h: 'ColumnInput', *, fill: 'BatchPaint' = INHERIT, stroke: 'BatchPaint' = INHERIT, stroke_width: 'float | None' = None, opacity: 'float' = 1.0, fill_opacity: 'float | Inherit' = INHERIT, stroke_opacity: 'float | Inherit' = INHERIT) -> 'RectBatch'
+    def render(self, *, backend: 'str | Backend' = 'auto', antialias: 'bool' = True, tolerance: 'float' = 0.1) -> 'Image'
     def text(self, x: 'float', y: 'float', content: 'str', *, font_family: 'str' = 'sans-serif', size: 'float' = 16.0, anchor: 'TextAnchor | str' = <TextAnchor.START: 'start'>, baseline: 'TextBaseline | str' = <TextBaseline.ALPHABETIC: 'alphabetic'>, fill: 'PaintLike' = INHERIT, stroke: 'StrokeLike' = INHERIT, stroke_width: 'float | None' = None, opacity: 'float' = 1.0, fill_opacity: 'float | Inherit' = INHERIT, stroke_opacity: 'float | Inherit' = INHERIT) -> 'Text'
     def texts(self, x: 'ColumnInput', y: 'ColumnInput', text: 'Sequence[str]', *, font_family: 'str' = 'sans-serif', size: 'ColumnInput' = 16.0, anchor: 'TextAnchor | str' = <TextAnchor.START: 'start'>, baseline: 'TextBaseline | str' = <TextBaseline.ALPHABETIC: 'alphabetic'>, fill: 'BatchPaint' = INHERIT, stroke: 'BatchPaint' = INHERIT, stroke_width: 'float | None' = None, opacity: 'float' = 1.0, fill_opacity: 'float | Inherit' = INHERIT, stroke_opacity: 'float | Inherit' = INHERIT) -> 'TextBatch'
     def to_svg(self, *, text: "Literal['text', 'outlines']" = 'text') -> 'str'
@@ -116,15 +117,33 @@ class prawn.Group()
     attribute style: member_descriptor
     attribute transform: member_descriptor
 prawn.INHERIT: Inherit
+class prawn.Image()
+    def __init__(self, width: 'int', height: 'int', data: 'Buffer | None' = None) -> 'None'
+    def clear(self) -> 'None'
+    def copy(self) -> 'Image'
+    property data
+    def fill(self, color: 'Color | str') -> 'None'
+    classmethod from_png(cls, data: 'Buffer') -> 'Self'
+    property height
+    def pixel(self, x: 'int', y: 'int') -> 'tuple[int, int, int, int]'
+    def premultiplied_pixel(self, x: 'int', y: 'int') -> 'tuple[int, int, int, int]'
+    def save_png(self, path: 'str | os.PathLike[str]', *, compression: 'int' = 6) -> 'None'
+    def save_ppm(self, path: 'str | os.PathLike[str]') -> 'None'
+    property stride
+    def to_png(self, *, compression: 'int' = 6) -> 'bytes'
+    def to_ppm(self) -> 'bytes'
+    property width
+class prawn.ImageDecodeError(PrawnError, ValueError)
 class prawn.Inherit(Enum)
     INHERIT = 'inherit'
 class prawn.Limits()
-    def __init__(self, *, max_depth: 'int' = 256, max_path_segments: 'int' = 10000000, max_batch_length: 'int' = 100000000, max_document_nodes: 'int' = 10000000, max_text_length: 'int' = 1000000, max_svg_bytes: 'int' = 268435456, max_font_bytes: 'int' = 67108864, max_lowered_vertices: 'int' = 100000000) -> 'None'
+    def __init__(self, *, max_depth: 'int' = 256, max_path_segments: 'int' = 10000000, max_batch_length: 'int' = 100000000, max_document_nodes: 'int' = 10000000, max_text_length: 'int' = 1000000, max_svg_bytes: 'int' = 268435456, max_font_bytes: 'int' = 67108864, max_lowered_vertices: 'int' = 100000000, max_image_pixels: 'int' = 100000000) -> 'None'
     staticmethod current() -> 'Limits'
     attribute max_batch_length: member_descriptor
     attribute max_depth: member_descriptor
     attribute max_document_nodes: member_descriptor
     attribute max_font_bytes: member_descriptor
+    attribute max_image_pixels: member_descriptor
     attribute max_lowered_vertices: member_descriptor
     attribute max_path_segments: member_descriptor
     attribute max_svg_bytes: member_descriptor
@@ -272,8 +291,27 @@ class prawn.UnsupportedFeatureError(PrawnError)
 class prawn.ValidationError(PrawnError, ValueError)
     def __init__(self, message: 'str', path: 'str' = '') -> 'None'
 prawn.__version__: str
+module prawn.backends
 module prawn.font
+def prawn.render(document: 'Document', *, backend: 'str | Backend' = 'auto', antialias: 'bool' = True, tolerance: 'float' = 0.1) -> 'Image'
 module prawn.svg
+class prawn.backends.Backend(Protocol)
+    def __init__(self, *args, **kwargs)
+    def available(self) -> 'bool'
+    property name
+    def render(self, display_list: 'DisplayList', target: 'Image', *, antialias: 'bool' = True) -> 'None'
+    property supported_ops
+prawn.backends.PRIORITY: tuple
+class prawn.backends.ReferenceBackend()
+    def __init__(self, *, subsamples: 'int' = 16, threads: 'int' = 1, native_ops: 'bool' = True) -> 'None'
+    def available(self) -> 'bool'
+    attribute name: str
+    def render(self, display_list: 'DisplayList', target: 'Image', *, antialias: 'bool' = True) -> 'None'
+    attribute subsamples: member_descriptor
+    property supported_ops
+    attribute threads: member_descriptor
+def prawn.backends.available() -> 'list[str]'
+def prawn.backends.get(backend: 'str | Backend' = 'auto') -> 'Backend'
 class prawn.font.Font()
     def __init__(self) -> 'None'
     def advance(self, glyph_id: 'int') -> 'int'

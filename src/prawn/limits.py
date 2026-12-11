@@ -5,7 +5,8 @@ thread and per asyncio task. There are three ways to set them:
 
 * ``Canvas(..., limits=Limits(max_batch_length=10**8))`` for one canvas;
 * ``with Limits(max_depth=16).use(): ...`` for everything built inside the
-  block (model constructors, the SVG and font readers, lowering);
+  block (model constructors, the SVG, font and PNG readers, lowering,
+  images and rendering);
 * otherwise the defaults of ``Limits()`` apply.
 """
 
@@ -44,6 +45,9 @@ class Limits:
     max_lowered_vertices: int = 100_000_000
     """Maximum number of vertices one lowering call may make from curves, arcs,
     round joins and caps, and dashes (the parts that multiply the input)."""
+    max_image_pixels: int = 100_000_000
+    """Maximum number of pixels (width * height) of an Image: one made by
+    ``Image(...)`` or ``render()``, or decoded from a PNG file."""
 
     def __post_init__(self) -> None:
         for f in fields(self):

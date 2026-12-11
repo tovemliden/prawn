@@ -117,9 +117,10 @@ doc: pw.Document = c.document  # immutable, validated model
 svg: str = c.to_svg()  # serialization
 img: pw.Image = c.render(backend="auto", antialias=True)
 img.save_png("out.png")  # stdlib-only PNG encoder (zlib + struct)
+arr = numpy.asarray(img)  # (height, width, 4) uint8 view, premultiplied, no copy
 
 doc2 = pw.svg.parse(svg, strict=True)  # parse + validate untrusted input
-pw.render(doc2, backend="reference")
+pw.render(doc2, backend="reference")  # or a backend object, e.g. ReferenceBackend(threads=4)
 pw.backends.available()  # ['reference', 'rust', 'rust-avx512', ...]
 ```
 
@@ -143,7 +144,8 @@ pw.backends.available()  # ['reference', 'rust', 'rust-avx512', ...]
 - **Errors.** One exception hierarchy: `prawn.PrawnError` ⊃
   `ValidationError` (bad input, carries a path to the offending node or
   attribute), `SvgParseError`, `UnsupportedFeatureError`,
-  `BackendUnavailableError`.
+  `BackendUnavailableError`, `ImageDecodeError` (a malformed or unsupported
+  PNG file).
 
 ---
 
@@ -237,7 +239,8 @@ exists is valid. Rules:
   native backend can later accelerate. There is no per-item Python object.
 - Limits that guard against hostile input: maximum document size (nodes),
   nesting depth, path segments, batch length, text length, SVG bytes,
-  font bytes and the vertices one lowering call may generate. They are configurable through `prawn.Limits`, with sane
+  font bytes, the vertices one lowering call may generate and the pixels of
+  an image (rendered, constructed or decoded from PNG). They are configurable through `prawn.Limits`, with sane
   defaults. The limits in effect come from a context variable (per thread
   and per task): `with pw.Limits(max_depth=16).use(): ...` sets them for a
   block, and `Canvas(..., limits=...)` for one canvas.
@@ -604,17 +607,41 @@ op semantics and the validation that native code must perform are in
 | Aspect | Decision |
 |---|---|
 | Coordinate system | SVG: origin top-left, y down; pixel *(i, j)* covers [i, i+1) × [j, j+1) |
+| Image size | `render()` makes a `ceil(width)` × `ceil(height)` image, at most `Limits.max_image_pixels` pixels; the background is the rectangle [0, width] × [0, height], so a fractional edge column is partly covered |
 | Pixel format | RGBA8, **premultiplied alpha**, row-major, tightly packed (stride = 4·width) |
 | Color space | sRGB-encoded storage. Blending is done in sRGB space, as browsers and resvg do. Linear-light blending may become an opt-in later |
 | Compositing | Porter–Duff *source-over* only (v1) |
 | Anti-aliasing | Coverage = area of the shape inside the pixel, computed analytically. `antialias=False` means coverage is 0 or 1, sampled at the pixel center |
 | Fill rules | nonzero and evenodd, correct for self-intersecting paths |
 | Group opacity | Rendered to an offscreen layer and composited (SVG semantics), only when opacity < 1 and the group has more than one child; otherwise it is folded into the child's alpha |
-| Rounding | Defined in the reference. Other backends match within tolerance (§9.2) |
+| Rounding | Defined by the reference (below). Other backends match within tolerance (§9.2) |
+
+**Rounding rule (reference).** A paint with straight color (R, G, B, A)
+covering a pixel with coverage *c* gives α = (A / 255) · *c*, and each
+channel becomes `floor(S·α + D·(1 − α) + 0.5)` in float64, where S is R, G
+or B (255 for the alpha channel) and D the stored premultiplied byte. A
+coverage within 10⁻⁹ of 1 counts as 1 and one at or below 10⁻⁹ paints
+nothing, so an opaque paint at full coverage stores its color exactly and
+a transparent one changes nothing. A layer composites each pixel L
+(premultiplied) at opacity *o* with α = (L_a / 255) · *o* and
+`floor(L·o + D·(1 − α) + 0.5)`. Straight ↔ premultiplied conversions
+(PNG I/O, `Image.pixel`) round to nearest: `p = (c·a + 127) // 255` and
+`c = min(255, (p·255 + a // 2) // a)`; every valid premultiplied pixel
+survives the round trip, so PNG files written from an `Image` decode to the
+identical `Image`.
 
 `prawn.Image` holds width, height and a `bytearray`, and exposes the buffer
-protocol, so `numpy.asarray(img)` works without copying. It encodes PNG and
-PPM with the stdlib only.
+protocol (PEP 688, a writable `(height, width, 4)` view), so
+`numpy.asarray(img)` works without copying. `pixel(x, y)` returns straight
+RGBA, `premultiplied_pixel(x, y)` the stored bytes. It encodes PNG (RGBA8,
+deterministic, a zlib level 0–9 and a per-row None/Sub/Up filter choice)
+and PPM (P6: the premultiplied RGB, i.e. composited over black) with the
+stdlib only. `Image.from_png` decodes 8-bit RGBA, RGB, gray and gray +
+alpha, 1/2/4/8-bit gray and palette, 16-bit samples (high byte), `tRNS`,
+all five filter types; interlaced files are rejected. It treats the file
+as untrusted: every length, CRC and index is checked, the size is bounded
+by `Limits.max_image_pixels` before decompressing, and decompression
+stops at the expected size.
 
 ---
 
@@ -624,24 +651,39 @@ PPM with the stdlib only.
 
 ```python
 class Backend(Protocol):
-    name: str  # "reference", "rust-avx512", …
-    supported_ops: frozenset[str]
+    @property
+    def name(self) -> str: ...  # "reference", "rust-avx512", …
+    @property
+    def supported_ops(self) -> frozenset[str]: ...  # must include "FillPolygons"
 
     def available(self) -> bool: ...  # runtime CPU/GPU feature detection
-    def render(self, dl: DisplayList, target: Image) -> None: ...
+    def render(self, dl: DisplayList, target: Image, *, antialias: bool = True) -> None: ...
 ```
+
+`render` composites the display list onto whatever `target` holds
+(`prawn.render` passes a transparent image). `antialias` is a render
+argument rather than a backend setting, because it is part of the
+public `render()` call.
 
 Backends are discovered through `importlib.metadata` entry points (group
 `prawn.backends`), so optional distributions register themselves when
-installed. `backend="auto"` picks the fastest available backend, using a
-static priority order (gl > rust-amx > rust-avx512 > rust > reference) that
-can be overridden with `PRAWN_BACKEND`.
+installed. The entry point's name is the backend's name; it loads a
+backend object or a class/factory called with no arguments. Plugins are
+loaded once (lock-guarded), and one that fails to import, returns
+something that is not a backend, or reports a different name is treated
+as unavailable rather than breaking `import prawn`; a plugin cannot
+replace `reference`. `backend="auto"` picks the first available backend in
+a static priority order (gl > rust-amx > rust-avx512 > rust > reference);
+a non-blank `PRAWN_BACKEND` names the backend `auto` must use instead
+(unknown or unavailable raises `BackendUnavailableError`, it does not fall
+back). An explicit name, or a backend object, is never overridden.
+`prawn.backends.available()` lists the usable names, priority order first.
 
 ### 7.2 Planned backends
 
 | Backend | Distribution | Implementation notes |
 |---|---|---|
-| `reference` | `prawn` (core) | Pure Python. **Clarity over speed**: it defines correct output. A sparse-scanline rasterizer with exact horizontal area coverage and *S* sub-scanlines per pixel row (default *S* = 16), which handles both fill rules exactly on self-intersecting paths. Analytic coverage for circles. |
+| `reference` | `prawn` (core) | Pure Python. **Clarity over speed**: it defines correct output. Native ops: `FillPolygons`, `Circles`, `Rects`; `Lines` and `Polylines` use the polygon fallback. *Polygons*: a sparse-scanline rasterizer. Each pixel row is cut at every edge endpoint into sub-bands; in a sub-band the edges are sorted, the winding number is walked (nonzero or evenodd), and every edge where the region starts or ends adds the exact area to its right, per pixel column (a running sum covers the columns after it). So coverage is the **exact area** wherever edges do not cross; where two edges swap order inside a sub-band, it is cut at *S* sub-scanlines per pixel row (default *S* = 16) and ordered at each piece's middle, the only approximation. Edges are clipped to the canvas (parts left or right of it, classified at their midpoints, become vertical edges on its border), so off-canvas and huge geometry costs nothing per pixel; an edge's x is always evaluated from its original endpoints (x = x_a + Δx·(y − y_a)/Δy, no slope), so a band of rows computes bit-for-bit the coverage of a full render. The reference is checked pixel by pixel against independent slow oracles (`tests/unit/backends/oracle.py`: exact per-pixel area with every crossing cut, center sampling, and a disc area by inclusion–exclusion) that a new backend's tests can reuse. *Circles*: the exact area of disc ∩ pixel in closed form, with a cancellation-free integral of √(r² − u²) (accurate to ~10⁻⁹ even at r = 10⁶); rings are outer minus inner disc. *Rects*: exact products of axis overlaps; frames are outer minus inner. Full runs are painted as single spans (byte translation tables for long translucent spans). Optional `threads=N` renders horizontal bands in parallel (each band on its own copy of its rows, layers included), with output identical to one thread; it pays off on free-threaded Python. |
 | `fast-python` | `prawn` (core) | Optional later step: a faster pure Python path (integer arithmetic, `array` tricks, span filling) for users without native wheels. It is tested like any other backend. |
 | `rust` | `prawn-rs` (PyO3 + maturin) | Scalar port of the reference, plus specialized kernels for batch ops (signed-distance coverage for circles and lines). Tiled and multithreaded (rayon). |
 | `rust-avx512` | `prawn-rs` | Same crate, `std::arch` AVX-512 kernels with runtime detection (`is_x86_feature_detected!`). 16-lane f32 coverage evaluation, prefix-sum accumulation and blending. |
@@ -760,7 +802,7 @@ still open (§12).
 
 `tests/api/` holds a checked-in manifest of every public name and its
 signature (generated with `inspect`) in the public modules `prawn`,
-`prawn.font` and `prawn.svg` (`import prawn` also imports the latter two;
+`prawn.backends`, `prawn.font` and `prawn.svg` (`import prawn` also imports the latter three;
 `prawn.Font` is `prawn.font.Font`). `prawn.lower` and `prawn.model` are
 internal. The test fails on any difference. A
 deliberate API change updates the manifest in the same PR, which makes every
@@ -792,7 +834,8 @@ versioning: removals and breaking changes only in a major version.
 | **M1** Model ✅ | colors, geometry, nodes, batches, validation, limits, errors | Accept/reject tables pass |
 | **M2** SVG I/O ✅ | writer, hardened reader, strict/lenient modes | Round-trip property passes; hostile-input suite passes |
 | **M3** Lowering ✅ | resolve, flatten, stroke, dash, display list | Geometry property tests pass |
-| **M4** Reference rasterizer | `Image`, PNG, sparse-scanline AA, analytic circles | Area invariants pass; goldens generated and reviewed |
+| **M4** Reference rasterizer (mostly done) | `Image`, PNG, sparse-scanline AA, analytic circles | Area invariants pass; goldens generated and reviewed |
+| | *M4 status:* done: `Image` (buffer protocol, PNG/PPM), the hardened PNG decoder, the backend protocol and registry (entry points, `auto`, `PRAWN_BACKEND`), the reference backend (exact-area polygons, analytic circles, exact rects, layers, optional threads), `prawn.render` / `Canvas.render`, `bench/bench_reference.py`. Open: the conformance corpus and golden images (§9.1 item 4, §9.2) | |
 | **M4.5** Text (partly done) | font parsing (glyf, CFF), shaping, `Text` node, `measure()`, SVG `<text>` and outline output | Text conformance scenes pass; hostile-font suite passes |
 | | *M4.5 status:* done: `prawn.font` (parsing, shaping, `measure`, `text_path`; hostile-font and HarfBuzz cross-check suites pass), text lowering to `FillPolygons`, `to_svg(text="outlines")`. Open: text conformance scenes (need the M4 rasterizer), the `Glyphs` op, `Canvas.text(font=...)` | |
 | **M5** API freeze candidate (0.9) | benchmarks, docs, examples | API manifest locked for review |
@@ -814,8 +857,10 @@ versioning: removals and breaking changes only in a major version.
    owner and any license can still be picked.
 3. **Blending space.** sRGB (browser-compatible, proposed) or linear light
    (more physically correct)?
-4. **Reference sub-scanline count *S*.** 16 is proposed. It trades reference
-   speed against how tight the tolerances can be.
+4. **Reference sub-scanline count *S*.** 16 is the default
+   (`ReferenceBackend(subsamples=...)`). Since the reference computes exact
+   area between edges that do not cross, *S* only affects pixels where
+   edges cross (self-intersections, overlapping stroke pieces).
 5. **GL flavor.** Raw OpenGL via EGL + ctypes (no extra dependency) or wgpu
    (portable compute, adds a dependency to `prawn-gl` only)?
 6. **Batch input types.** Accept any buffer-protocol object (proposed), or

@@ -7,14 +7,15 @@ must be deliberate (see docs/DESIGN.md, section 9.5).
 
 from importlib.metadata import version as _version
 
-# The public submodules prawn.font and prawn.svg are imported so that
-# ``pw.svg.parse(...)`` works after a plain ``import prawn``. Importing
+# The public submodules prawn.backends, prawn.font and prawn.svg are imported
+# so that ``pw.svg.parse(...)`` works after a plain ``import prawn``. Importing
 # prawn.font does not load the bundled font (that happens on first use).
-from prawn import font, svg
+from prawn import backends, font, svg
 from prawn.canvas import Canvas
 from prawn.color import Color
 from prawn.errors import (
     BackendUnavailableError,
+    ImageDecodeError,
     PrawnError,
     SvgParseError,
     UnsupportedFeatureError,
@@ -53,6 +54,8 @@ from prawn.model import (
     TextBaseline,
     TextBatch,
 )
+from prawn.raster.image import Image
+from prawn.raster.render import render
 
 __version__: str = _version("prawn")
 
@@ -70,6 +73,8 @@ __all__ = [
     "FillRule",
     "Font",
     "Group",
+    "Image",
+    "ImageDecodeError",
     "Inherit",
     "Limits",
     "Line",
@@ -98,6 +103,8 @@ __all__ = [
     "UnsupportedFeatureError",
     "ValidationError",
     "__version__",
+    "backends",
     "font",
+    "render",
     "svg",
 ]

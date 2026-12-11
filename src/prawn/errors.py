@@ -7,6 +7,7 @@ value, for example ``Document.children[3].style.stroke.width``.
 
 __all__ = [
     "BackendUnavailableError",
+    "ImageDecodeError",
     "PrawnError",
     "SvgParseError",
     "UnsupportedFeatureError",
@@ -48,3 +49,7 @@ class UnsupportedFeatureError(PrawnError):
 
 class BackendUnavailableError(PrawnError, RuntimeError):
     """The requested rendering backend is not installed or not usable here."""
+
+
+class ImageDecodeError(PrawnError, ValueError):
+    """An image file (PNG) that is malformed, unsupported, or over ``Limits``."""

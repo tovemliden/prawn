@@ -50,6 +50,8 @@ from prawn.model.style import (
     TextBaseline,
     to_paint,
 )
+from prawn.raster.backend import Backend
+from prawn.raster.image import Image
 
 __all__ = ["Canvas"]
 
@@ -566,6 +568,23 @@ class Canvas:
         from prawn.svg import to_svg
 
         return to_svg(self.document, text=text)
+
+    def render(
+        self,
+        *,
+        backend: str | Backend = "auto",
+        antialias: bool = True,
+        tolerance: float = 0.1,
+    ) -> Image:
+        """Rasterize the document drawn so far (see ``prawn.render``).
+
+        The canvas's limits apply (``Limits.max_image_pixels`` among them).
+        """
+        from prawn.raster.render import render
+
+        document = self.document
+        with self._limits.use():
+            return render(document, backend=backend, antialias=antialias, tolerance=tolerance)
 
     @property
     def document(self) -> Document:
