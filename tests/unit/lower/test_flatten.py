@@ -294,11 +294,9 @@ def test_smooth_quad_reflects_previous_control_point() -> None:
 def test_full_ellipse_and_rect() -> None:
     e = ellipse(10, 20, 30, 15, 0.05)
     assert e.closed
-    assert e.xy[:2] == [40, 20]  # starts at (cx + rx, cy), as in SVG
-    assert shoelace(e.xy) == pytest.approx(math.pi * 30 * 15, rel=1e-2)
-    for i in range(0, len(e.xy), 2):
-        x, y = (e.xy[i] - 10) / 30, (e.xy[i + 1] - 20) / 15
-        assert x * x + y * y == pytest.approx(1)
+    assert e.xy[0] == pytest.approx(40, abs=0.05)  # starts at (cx + rx, cy), as in SVG
+    assert e.xy[1] == 20
+    assert shoelace(e.xy) == pytest.approx(math.pi * 30 * 15, rel=1e-12)
     # the direction is clockwise on screen (towards +y first)
     assert e.xy[3] > 20
     r = rect(1, 2, 10, 5, 0, 0, 0.1)
@@ -311,6 +309,41 @@ def test_full_ellipse_and_rect() -> None:
     assert shoelace(rect(0, 0, 10, 4, 50, 50, 0.01).xy) == pytest.approx(
         40 - (4 - math.pi) * 5 * 2, rel=5e-3
     )
+
+
+@settings(deadline=None, max_examples=200)
+@given(st.floats(0.01, 1e4), st.floats(0.01, 1e4), st.floats(1e-3, 2.0))
+def test_ellipse_is_area_balanced(rx: float, ry: float, tol: float) -> None:
+    # Vertices sit slightly outside the ellipse so the polygon has the
+    # ellipse's exact area: an inscribed polygon is systematically light
+    # (by 4% for a circle of radius 3 at 0.1 px).
+    e = ellipse(0.0, 0.0, rx, ry, tol)
+    assert shoelace(e.xy) == pytest.approx(math.pi * rx * ry, rel=1e-9)
+
+
+@settings(deadline=None, max_examples=200)
+@given(st.floats(1e-3, 1e5), st.floats(1e-3, 2.0))
+def test_stroke_centerline_circle_has_the_circles_length(r: float, tol: float) -> None:
+    # For a stroke, every chord is as long as its arc: the stroke's area and
+    # its dash positions match the true circle's.
+    e = ellipse(0.0, 0.0, r, r, tol, stroke=True)
+    pts = list(zip(e.xy[0::2], e.xy[1::2], strict=True))
+    length = math.fsum(math.dist(p, q) for p, q in zip(pts, pts[1:] + pts[:1], strict=True))
+    assert length == pytest.approx(math.tau * r, rel=1e-9)
+
+
+@settings(deadline=None, max_examples=200)
+@given(st.floats(1e-3, 1e5), st.floats(1e-3, 2.0), st.booleans())
+def test_balanced_circle_stays_within_tolerance(r: float, tol: float, stroke: bool) -> None:
+    # Vertices are at most tol outside the circle, chord midpoints (the
+    # points of a chord nearest the center) at most tol inside it.
+    e = ellipse(0.0, 0.0, r, r, tol, stroke=stroke)
+    n = len(e.xy) // 2
+    for k in range(n):
+        x0, y0 = e.xy[2 * k], e.xy[2 * k + 1]
+        x1, y1 = e.xy[(2 * k + 2) % (2 * n)], e.xy[(2 * k + 3) % (2 * n)]
+        assert math.hypot(x0, y0) - r <= tol * (1 + 1e-9)
+        assert r - math.hypot((x0 + x1) / 2, (y0 + y1) / 2) <= tol * (1 + 1e-9)
 
 
 # --- tolerance under transforms ---

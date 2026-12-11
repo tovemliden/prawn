@@ -85,8 +85,8 @@ def test_pentagram_nonzero_vs_evenodd() -> None:
     for rule, expected in ((NONZERO, star), (EVENODD, star - inner)):
         g = CoverageGrid(40, 40)
         scanline.fill_polygon(g, [pentagram(20.3, 20.1, big_r)], rule)
-        # Exact except within the sub-scanlines that hold the five crossings.
-        assert g.total() == pytest.approx(expected, abs=0.05)
+        # Exact, the five crossings included.
+        assert g.total() == pytest.approx(expected, abs=1e-9)
     nz, eo = CoverageGrid(40, 40), CoverageGrid(40, 40)
     scanline.fill_polygon(nz, [pentagram(20.3, 20.1, big_r)], NONZERO)
     scanline.fill_polygon(eo, [pentagram(20.3, 20.1, big_r)], EVENODD)
@@ -168,13 +168,17 @@ def test_band_of_rows_only() -> None:
     assert g.total() == pytest.approx(3 * 9.0)
 
 
-@pytest.mark.parametrize("subsamples", [1, 4, 16, 64])
-def test_crossings_converge_with_subsamples(subsamples: int) -> None:
-    # A bow tie: two triangles meeting at a crossing. Area = 2 * (10 * 5 / 2).
+@pytest.mark.parametrize("dx", [0.0, 0.3, 0.71])
+def test_crossings_are_exact(dx: float) -> None:
+    # A bow tie: two triangles meeting at a crossing. Area = 2 * (10 * 5 / 2),
+    # and the crossing pixel row gets its exact share.
     g = CoverageGrid(20, 20)
-    bow = [2.0, 2.0, 12.0, 12.0, 12.0, 2.0, 2.0, 12.0]
-    scanline.fill_polygon(g, [bow], NONZERO, subsamples=subsamples)
-    assert g.total() == pytest.approx(50.0, abs=2.0 / subsamples)
+    bow = [2.0 + dx, 2.3, 12.0 + dx, 12.3, 12.0 + dx, 2.3, 2.0 + dx, 12.3]
+    scanline.fill_polygon(g, [bow], NONZERO)
+    assert g.total() == pytest.approx(50.0, abs=1e-9)
+    # Each triangle is 5 - |y - 7.3| wide at y; row 7 holds the crossing.
+    row7 = sum(g.at(i, 7) for i in range(20))
+    assert row7 == pytest.approx(2 * (5 - (0.3**2 + 0.7**2) / 2), abs=1e-9)
 
 
 def test_aliased_polygon_samples_pixel_centers() -> None:

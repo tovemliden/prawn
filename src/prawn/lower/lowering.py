@@ -74,11 +74,20 @@ from prawn.model.style import LineJoin, Style
 
 __all__ = ["ALL_OPS", "Lowerer", "lower"]
 
+CIRCLE_FALLBACK_TOLERANCE = 0.25
+"""Circle batches that fall back to ``FillPolygons`` are flattened at this
+fraction of the tolerance. The fallback must match the exact ``Circles`` op
+within the conformance tolerance (DESIGN.md 5.1, 9.2), and at the full
+0.1 px the polygon's edge pixels differ from the exact disc by up to 9/255
+in up to 8% of the pixels of a circle-heavy scene; at 0.025 px they agree
+within 2/255 almost everywhere, for twice the vertices."""
+
 ALL_OPS: frozenset[str] = frozenset({"FillPolygons", "Circles", "Lines", "Rects", "Polylines"})
 """Every drawing op lowering can emit. ``FillPolygons`` is mandatory for backends;
 ``LayerBegin`` / ``LayerEnd`` are structural and always emitted when needed."""
 
-type Geometry = Callable[[float], list[Subpath]]
+type Geometry = Callable[[float, bool], list[Subpath]]
+"""Flattens a shape at a tolerance; the flag says whether it is for a stroke's centerline."""
 """User-space subpaths of one element, flattened at the given user-space tolerance."""
 
 _NONZERO = 0
@@ -306,7 +315,7 @@ class Lowerer:
         if not self._drawable(ctm):
             return
         commands, coords = path.commands, path.coords
-        self._paint(lambda t: flatten_path(commands, coords, t), ctm, parent, style, alpha, True)
+        self._paint(lambda t, _: flatten_path(commands, coords, t), ctm, parent, style, alpha, True)
 
     def paint_paths(self, items: Iterable[tuple[Path, Resolved]], ctm: Affine) -> None:
         """Paint paths as one ``FillPolygons`` op: per path its fill, then its stroke.
@@ -321,7 +330,9 @@ class Lowerer:
         for path, res in items:
             commands, coords = path.commands, path.coords
 
-            def geometry(t: float, commands: str = commands, coords: Sequence[float] = coords):
+            def geometry(
+                t: float, _: bool, commands: str = commands, coords: Sequence[float] = coords
+            ) -> list[Subpath]:
                 return flatten_path(commands, coords, t)
 
             fill = _paint(res.fill, None, res.fill_opacity)
@@ -375,7 +386,7 @@ class Lowerer:
 
     @staticmethod
     def _fill_contours(geometry: Geometry, ctm: Affine, tol: float) -> list[list[float]]:
-        return [_device(ctm, s.xy) for s in geometry(tol)]
+        return [_device(ctm, s.xy) for s in geometry(tol, False)]
 
     @staticmethod
     def _stroke_contours(
@@ -384,7 +395,7 @@ class Lowerer:
         # Half the tolerance for flattening and half for the round pieces, so
         # the stroke outline is within the tolerance of the ideal one.
         half = tol / 2.0
-        return [_device(ctm, c) for c in stroke_subpaths(geometry(half), g, half)]
+        return [_device(ctm, c) for c in stroke_subpaths(geometry(half, True), g, half)]
 
     def _emit(self, batch: FillBatch, layer_opacity: float) -> None:
         if not len(batch):
@@ -483,7 +494,9 @@ class Lowerer:
             ccx, ccy, cr = node.cx, node.cy, node.r
 
             def circle(x: float, y: float, r: float) -> Geometry:
-                return lambda t: [ellipse(x, y, r, r, t)]
+                return lambda t, stroke: [
+                    ellipse(x, y, r, r, t * CIRCLE_FALLBACK_TOLERANCE, stroke=stroke)
+                ]
 
             shapes = ((i, circle(ccx[i], ccy[i], cr[i])) for i in range(n) if cr[i] > 0.0)
             self._fallback(n, shapes, ctm, res, fill, stroke)
@@ -626,7 +639,7 @@ def _compose(ctm: Affine, t: Affine) -> Affine:
 
 def _fixed(subs: list[Subpath]) -> Geometry:
     """Geometry without curves: the same subpaths at any tolerance."""
-    return lambda _tol: subs
+    return lambda _tol, _stroke: subs
 
 
 def _shape_geometry(node: Node) -> tuple[Geometry | None, bool]:
@@ -636,17 +649,17 @@ def _shape_geometry(node: Node) -> tuple[Geometry | None, bool]:
             if node.w == 0.0 or node.h == 0.0:
                 return None, True
             x, y, w, h, rx, ry = node.x, node.y, node.w, node.h, node.rx, node.ry
-            return (lambda t: [rect(x, y, w, h, rx, ry, t)]), True
+            return (lambda t, _: [rect(x, y, w, h, rx, ry, t)]), True
         case Circle():
             if node.r == 0.0:
                 return None, True
             cx, cy, r = node.cx, node.cy, node.r
-            return (lambda t: [ellipse(cx, cy, r, r, t)]), True
+            return (lambda t, stroke: [ellipse(cx, cy, r, r, t, stroke=stroke)]), True
         case Ellipse():
             if node.rx == 0.0 or node.ry == 0.0:
                 return None, True
             cx, cy, rx, ry = node.cx, node.cy, node.rx, node.ry
-            return (lambda t: [ellipse(cx, cy, rx, ry, t)]), True
+            return (lambda t, stroke: [ellipse(cx, cy, rx, ry, t, stroke=stroke)]), True
         case Line():
             return _fixed([Subpath([node.x1, node.y1, node.x2, node.y2], False)]), False
         case Polyline() | Polygon():
@@ -658,6 +671,6 @@ def _shape_geometry(node: Node) -> tuple[Geometry | None, bool]:
             if len(node.path) == 0:
                 return None, True
             commands, coords = node.path.commands, node.path.coords
-            return (lambda t: flatten_path(commands, coords, t)), True
+            return (lambda t, _: flatten_path(commands, coords, t)), True
         case _:  # pragma: no cover - every node type is handled by the caller
             raise TypeError(f"cannot lower {type(node).__name__}")

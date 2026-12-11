@@ -3,21 +3,20 @@
 The reference backend is the oracle for every other backend, so it is
 checked here pixel by pixel, not only by totals: random polygons (simple,
 self-intersecting, several contours, both fill rules), vertices on pixel
-and sub-scanline boundaries, slivers, off-canvas geometry, discs, rings,
+and 1/16 boundaries, slivers, off-canvas geometry, discs, rings,
 rectangles and strokes from the lowering pipeline.
 """
 
 import math
+import random
 
 import pytest
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
 from oracle import (
-    crossings,
     disc_coverage,
     polygon_coverage,
     polygon_sampled,
-    segments,
     supersampled,
 )
 from rasterchecks import CoverageGrid
@@ -30,7 +29,7 @@ from prawn.lower.displaylist import FillPolygons
 W = H = 10
 EXACT = 1e-8  # float rounding plus COVERAGE_EPS (1e-9) at both ends
 
-# Coordinates on the 1/16 grid (pixel and sub-scanline boundaries), a bit beyond the canvas.
+# Coordinates on the 1/16 grid (pixel boundaries and ties), a bit beyond the canvas.
 grid_coord = st.integers(-24, 16 * W + 24).map(lambda k: k / 16)
 free_coord = st.floats(-3.0, W + 3.0, allow_nan=False, allow_infinity=False)
 coord = st.one_of(grid_coord, free_coord)
@@ -39,30 +38,10 @@ contours = st.lists(points.map(lambda ps: [v for p in ps for v in p]), min_size=
 rules = st.sampled_from([scanline.NONZERO, scanline.EVENODD])
 
 
-def reference(cs: list[list[float]], rule: int, subsamples: int = 16, **kw: int) -> list[float]:
+def reference(cs: list[list[float]], rule: int, **kw: int) -> list[float]:
     g = CoverageGrid(W, H, **kw)
-    scanline.fill_polygon(g, cs, rule, subsamples=subsamples)
+    scanline.fill_polygon(g, cs, rule)
     return g.cov
-
-
-def proper_crossings(cs: list[list[float]]) -> list[float]:
-    """y of crossings strictly inside both edges' y ranges (where edges swap order)."""
-    segs = segments(cs)
-    out = []
-    for y in crossings(cs):
-        inner = sum(1 for s in segs if s[1] < y < s[3])
-        if inner >= 2:
-            out.append(y)
-    return out
-
-
-def row_tolerance(cs: list[list[float]], subsamples: int) -> list[float]:
-    """Per row: exact, plus 1/S per crossing in the row (the area of one sub-scanline)."""
-    tol = [EXACT] * H
-    for y in proper_crossings(cs):
-        for j in range(max(0, math.floor(y - 1 / subsamples)), min(H, math.floor(y) + 2)):
-            tol[j] += 1.0 / subsamples
-    return tol
 
 
 def assert_close(got: list[float], want: list[float], tol: list[float], what: str) -> None:
@@ -106,17 +85,36 @@ def test_disc_oracle_sums_to_pi_r_squared() -> None:
 )  # crossing at a vertex
 @example([[3.0, 3.0, 7.0, 3.0, 7.0, 7.0, 3.0, 7.0]] * 2, scanline.EVENODD)  # coincident
 def test_polygon_coverage_matches_exact_oracle(cs: list[list[float]], rule: int) -> None:
+    # Exact everywhere, also where edges cross: sub-bands are cut at every crossing.
     got = reference(cs, rule)
     want = polygon_coverage(cs, rule == scanline.EVENODD, W, H)
-    assert_close(got, want, row_tolerance(cs, 16), "S=16")
+    assert_close(got, want, [EXACT] * H, "exact")
 
 
-@settings(deadline=None, max_examples=60)
-@given(contours, rules)
-def test_polygon_coverage_converges_to_oracle_at_high_s(cs: list[list[float]], rule: int) -> None:
-    got = reference(cs, rule, subsamples=512)
-    want = polygon_coverage(cs, rule == scanline.EVENODD, W, H)
-    assert_close(got, want, row_tolerance(cs, 512), "S=512")
+def test_near_horizontal_crossings_are_exact() -> None:
+    # Found by the conformance property "evenodd never covers more than
+    # nonzero": near-horizontal edges crossing inside one pixel row were
+    # ordered per 1/16-row piece, off by up to 10/255 in pixel (6, 0).
+    cs = [[34.0, 0.0, 8.0, 0.0, 0.0, 5.0, 9.0, 0.0, 0.0, 0.75]]
+    for rule in (scanline.NONZERO, scanline.EVENODD):
+        g = CoverageGrid(40, 6)
+        scanline.fill_polygon(g, cs, rule)
+        want = polygon_coverage(cs, rule == scanline.EVENODD, 40, 6)
+        for k, (a, b) in enumerate(zip(g.cov, want, strict=True)):
+            assert abs(a - b) <= EXACT, (k % 40, k // 40, a, b)
+    assert polygon_coverage(cs, False, 40, 6)[6] * 255 == pytest.approx(130.25, abs=0.01)
+
+
+@settings(deadline=None, max_examples=150)
+@given(st.integers(2, 40), st.integers(0, 2**32 - 1), rules)
+def test_many_crossings_in_one_row_are_exact(n: int, seed: int, rule: int) -> None:
+    # A zigzag of n near-horizontal edges inside one or two rows crosses itself
+    # O(n^2) times; every sub-band between crossings must still be exact.
+    rng = random.Random(seed)  # noqa: S311 - test data, not cryptography
+    pts = [v for _ in range(n) for v in (rng.uniform(0, W), rng.uniform(4.0, 5.5))]
+    got = reference([pts], rule)
+    want = polygon_coverage([pts], rule == scanline.EVENODD, W, H)
+    assert_close(got, want, [EXACT] * H, f"zigzag {n}")
 
 
 @settings(deadline=None, max_examples=200)
@@ -154,11 +152,10 @@ def test_area_invariant_under_subpixel_offsets(
     cs = [[v for x, y in pts for v in (x - min(xs) + 1, y - min(ys) + 1)]]
     if max(xs) - min(xs) > W - 3 or max(ys) - min(ys) > H - 3:
         return
-    base = math.fsum(reference(cs, rule, subsamples=4096))
+    base = math.fsum(reference(cs, rule))
     moved = [[v + (kx if i % 2 == 0 else ky) / 16 + 0.013 for i, v in enumerate(cs[0])]]
-    shifted = math.fsum(reference(moved, rule, subsamples=4096))
-    n = len(proper_crossings(cs))
-    assert shifted == pytest.approx(base, abs=1e-7 + 2 * n * W / 4096)
+    shifted = math.fsum(reference(moved, rule))
+    assert shifted == pytest.approx(base, abs=1e-7)
 
 
 @pytest.mark.parametrize(
@@ -199,6 +196,7 @@ def test_ill_conditioned_huge_edge_is_clamped_by_its_midpoint() -> None:
 @example(5.0, 5.0, 0.5)
 @example(5.0, 5.0, 5.0)
 @example(0.0, 0.0, 1.0)
+@example(0.0, 1.192092896e-07, 3.0)  # the oracle's asin form was off by 1e-8 here
 def test_disc_matches_oracle(cx: float, cy: float, r: float) -> None:
     g = CoverageGrid(W, H)
     circle.fill_disc(g, cx, cy, r)
@@ -287,4 +285,4 @@ def test_stroke_outlines_match_oracle(
             cs = [list(ct) for ct in cs]
             got = reference(cs, scanline.EVENODD if rule == "evenodd" else scanline.NONZERO)
             want = polygon_coverage(cs, rule == "evenodd", W, H)
-            assert_close(got, want, row_tolerance(cs, 16), "stroke")
+            assert_close(got, want, [EXACT] * H, "stroke")

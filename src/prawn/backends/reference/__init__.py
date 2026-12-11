@@ -4,7 +4,7 @@ It defines correct output: other backends are compared against it within
 the conformance tolerance (DESIGN.md 9.2). Modules:
 
 * ``scanline``: polygons (``FillPolygons``), sparse scanline with exact
-  area coverage and S sub-scanlines per row at edge crossings;
+  area coverage, also where edges cross;
 * ``circle``: ``Circles``, with exact (analytic) pixel coverage;
 * ``rect``: ``Rects``, exact axis-aligned area;
 * ``composite``: surfaces, source-over span painting and layers, and the

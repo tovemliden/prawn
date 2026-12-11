@@ -14,7 +14,8 @@ Nothing here shares code or structure with ``prawn.backends.reference``:
   per pixel), used to cross-check the exact oracle itself.
 * ``disc_coverage`` is the area of a disc in each pixel by inclusion-
   exclusion of "quadrant" areas Q(x, y) = |disc ∩ (-inf, x] x (-inf, y]|,
-  each from the textbook antiderivative of sqrt(r^2 - u^2).
+  each from the textbook antiderivative of sqrt(r^2 - u^2) (with atan2 in
+  place of asin, which is ill-conditioned near u = r).
 """
 
 import math
@@ -189,8 +190,12 @@ def _quadrant(x: float, y: float, r: float) -> float:
     rr = r * r
 
     def big_f(u: float) -> float:  # antiderivative of sqrt(r^2 - u^2)
+        # asin(u / r) loses ~1e-8 near u = r (its slope is infinite there, so
+        # one ulp of u / r moves it by sqrt(ulp)); atan2(u, s) with
+        # s = sqrt((r - u)(r + u)) is well conditioned everywhere.
         u = min(max(u, -r), r)
-        return (u * math.sqrt(max(rr - u * u, 0.0)) + rr * math.asin(u / r)) / 2
+        s = math.sqrt(max((r - u) * (r + u), 0.0))
+        return (u * s + rr * math.atan2(u, s)) / 2
 
     def integral_s(a: float, b: float) -> float:
         return big_f(b) - big_f(a) if b > a else 0.0

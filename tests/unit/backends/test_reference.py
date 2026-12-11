@@ -13,7 +13,7 @@ from rasterchecks import alpha_sum, max_channel_diff
 import prawn as pw
 from prawn.backends.reference import ReferenceBackend, composite
 from prawn.lower import lower
-from prawn.lower.displaylist import Builder, PaintColumn
+from prawn.lower.displaylist import Builder, FillPolygons, PaintColumn
 
 REF = ReferenceBackend()
 
@@ -225,10 +225,44 @@ def test_threads_give_identical_results() -> None:
         assert pw.render(c.document, backend=ReferenceBackend(threads=threads)) == single
 
 
+def test_threaded_render_shares_no_memoryviews_between_threads() -> None:
+    # On free-threaded Python, slicing one memoryview from several threads
+    # races on its buffer's export count (seen as "operation forbidden on
+    # released memoryview object"), so the bands get ops holding only
+    # bytes and arrays, copied once before the threads start.
+    import dataclasses
+
+    from prawn.backends.reference import renderer
+
+    c = pw.Canvas(30, 20)
+    c.polygon([(1, 1), (20, 3), (5, 18)], fill="red")
+    c.circles(cx=[5, 15], cy=[5, 9], r=[3, 4], fill=["red", "blue"], stroke="black")
+    c.rects(x=[1, 9], y=[2, 4], w=[5, 6], h=[3, 4], fill=["gold", "teal"], stroke="black")
+    with c.group(opacity=0.5):
+        c.circle(10, 10, 4, fill="green")
+        c.circle(12, 10, 4, fill="green")
+    ops = renderer.detach(lower(c.document).decode())
+    kinds = {type(op).__name__ for op in ops}
+    assert {"FillPolygons", "Circles", "Rects", "LayerBegin"} <= kinds
+
+    def views(value: object) -> bool:
+        if isinstance(value, memoryview):
+            return True
+        if isinstance(value, tuple):
+            return any(views(v) for v in value)
+        if dataclasses.is_dataclass(value):
+            return any(views(getattr(value, f.name)) for f in dataclasses.fields(value))
+        return False
+
+    assert not any(views(op) for op in ops)
+    for op in ops:
+        if isinstance(op, FillPolygons):
+            for _, _, contours in op.items():
+                assert not any(isinstance(ct, memoryview) for ct in contours)
+
+
 def test_backend_settings_are_validated() -> None:
     bad: list[dict[str, object]] = [
-        {"subsamples": 0},
-        {"subsamples": 1.5},
         {"threads": 0},
         {"threads": True},
         {"native_ops": 1},
@@ -236,6 +270,8 @@ def test_backend_settings_are_validated() -> None:
     for kwargs in bad:
         with pytest.raises(pw.ValidationError):
             ReferenceBackend(**kwargs)  # type: ignore
+    with pytest.raises(TypeError):  # removed in 0.9: coverage where edges cross is exact
+        ReferenceBackend(subsamples=16)  # type: ignore
 
 
 def test_render_draws_onto_existing_target_content() -> None:

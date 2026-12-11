@@ -12,6 +12,7 @@ import random
 from collections.abc import Callable
 from typing import Any
 
+import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 from lowerchecks import contains, dist_point_segment
@@ -277,3 +278,23 @@ def test_polylines_with_other_joins_fall_back_to_the_same_outline() -> None:
     ((_, _, cs),) = list(fb.items())
     # two 20x2 segments overlapping in a 1x1 square, a 1x1 miter corner, two 2x1 square caps
     assert abs(filled_area([list(c) for c in cs]) - (80 - 1 + 1 + 4)) < 1e-6 * 84
+
+
+def test_circle_fallback_is_flattened_finer_and_area_balanced() -> None:
+    # The fallback of a Circles op must match the exact op within the
+    # conformance tolerance (DESIGN.md 5.1), so its polygons stay within a
+    # quarter of the flattening tolerance of the circle and have its area.
+    node = pw.CircleBatch(cx=[50.0], cy=[40.0], r=[12.0])
+    dl = lower(pw.Document(100, 80, children=[node]), supported_ops=ONLY_FILL, tolerance=0.1)
+    (op,) = dl.decode()
+    assert isinstance(op, FillPolygons)
+    ((_, _, (c,)),) = op.items()
+    pts = list(zip(c[0::2], c[1::2], strict=True))
+    for p, q in zip(pts, pts[1:] + pts[:1], strict=True):
+        assert math.hypot(p[0] - 50, p[1] - 40) <= 12 + 0.025 + 1e-5
+        mid = ((p[0] + q[0]) / 2, (p[1] + q[1]) / 2)
+        assert math.hypot(mid[0] - 50, mid[1] - 40) >= 12 - 0.025 - 1e-5
+    area = (
+        abs(sum(p[0] * q[1] - q[0] * p[1] for p, q in zip(pts, pts[1:] + pts[:1], strict=True))) / 2
+    )
+    assert area == pytest.approx(math.pi * 144, rel=1e-5)

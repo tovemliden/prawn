@@ -19,7 +19,7 @@ pieces are cut and classified before clipping to the rows: a band of rows
 **Coverage (antialias=True).** Pixel row j is the band [j, j+1). It is cut
 at every edge endpoint inside it into sub-bands in which each edge spans
 the full height. In a sub-band each edge is a straight piece; the pieces
-are sorted by their midpoint x and walked left to right, summing
+are sorted by their x at the top and walked left to right, summing
 directions into a winding number. An edge where the region (winding != 0,
 or odd) starts or ends adds, per pixel column, the signed exact area of
 the sub-band to the right of it within that column; so the area between
@@ -29,21 +29,24 @@ get the full height through a running sum (a delta at the next column),
 so the work per sub-band is proportional to the pixel columns the edges
 cross, not to the width of the shape.
 
-The only approximation is at edge crossings (self-intersections and
-overlapping contours, such as the pieces of a stroke outline): if two edges
-swap order inside a sub-band, the sub-band is cut further at ``S``
-sub-scanlines per pixel row (``subsamples``, default 16) and each piece
-uses the order at its middle. The error per crossing is bounded by the
-area of the triangle the two edges form inside one 1/S-high piece. A
-sub-band where no edges swap is exact whatever its height.
+**Crossings** (self-intersections and overlapping contours, such as the
+pieces of a stroke outline) are exact too. Two straight pieces cross
+inside a sub-band exactly when their order at the top differs from their
+order at the bottom; an insertion sort from one order to the other visits
+each such pair once (O(n + k) for k crossings), and the crossing height
+follows from the four x values. A crossing changes only the winding to
+the left of the two edges involved, so each edge is split at its own
+crossings into pieces with a fixed role (entering, leaving or neither),
+and each piece adds its exact area as above. No sub-scanline sampling is
+involved anywhere.
 
 **antialias=False.** Each pixel is in or out by the winding number at its
 center: a row samples y = j + 0.5, and an interval [xa, xb) between
 crossings covers the pixels whose center x + 0.5 lies in it. Edges are
 half-open in y ([y0, y1)), so a shared vertex counts once.
 
-Summed coverage equals the exact area of the region inside the canvas
-(up to float rounding) whenever edges do not cross.
+Summed coverage equals the exact area of the region inside the canvas, up
+to float rounding.
 """
 
 import math
@@ -86,7 +89,6 @@ def fill_polygon(
     rule: int,
     *,
     antialias: bool = True,
-    subsamples: int = 16,
 ) -> None:
     """Fill the region of ``contours`` under ``rule`` (NONZERO or EVENODD)."""
     edges = _edges(contours, float(sink.width), float(sink.y_lo), float(sink.y_hi))
@@ -94,7 +96,7 @@ def fill_polygon(
         return
     edges.sort(key=_by_y0)
     if antialias:
-        _fill_coverage(sink, edges, rule == EVENODD, subsamples)
+        _fill_coverage(sink, edges, rule == EVENODD)
     else:
         _fill_sampled(sink, edges, rule == EVENODD)
 
@@ -174,7 +176,7 @@ def _x(e: Edge, y: float) -> float:
 # --- antialiased: exact area per sub-band ---
 
 
-def _fill_coverage(sink: SpanSink, edges: list[Edge], evenodd: bool, subsamples: int) -> None:
+def _fill_coverage(sink: SpanSink, edges: list[Edge], evenodd: bool) -> None:
     width = sink.width
     n = len(edges)
     y_end = min(sink.y_hi, math.ceil(max(e[1] for e in edges)))
@@ -204,21 +206,29 @@ def _fill_coverage(sink: SpanSink, edges: list[Edge], evenodd: bool, subsamples:
         for a, b in pairwise(sorted(cuts)):
             band = [e for e in active if e[0] <= a and e[1] >= b]
             if band:
-                _sub_band(a, b, band, evenodd, subsamples, width, cells, deltas)
+                _sub_band(a, b, band, evenodd, width, cells, deltas)
         _emit_row(sink, j, cells, deltas)
         j += 1
 
 
-def _pieces(a: float, b: float, band: list[Edge]) -> list[tuple[float, float, float, int]]:
-    """(xa + xb, xa, xb, direction) of each edge over [a, b], sorted by midpoint."""
+type _Piece = tuple[float, float, int, int]
+"""(x at the top, x at the bottom, index in the band, direction) of an edge in a sub-band."""
+
+
+def _pieces(a: float, b: float, band: list[Edge]) -> list[_Piece]:
+    """The pieces of the band's edges over [a, b], in their order at the top.
+
+    Ties at the top are ordered as just below it (by x at the bottom), and
+    identical pieces by index, so the order is total and strict.
+    """
     xs = []
-    for _, _, x0, y0, dx, dy, x_max, d in band:
+    for k, (_, _, x0, y0, dx, dy, x_max, d) in enumerate(band):
         # _x(e, a) and _x(e, b), inlined (the innermost loop of polygon filling)
         xa = x0 + dx * ((a - y0) / dy)
         xb = x0 + dx * ((b - y0) / dy)
         xa = 0.0 if xa < 0.0 else (x_max if xa > x_max else xa)
         xb = 0.0 if xb < 0.0 else (x_max if xb > x_max else xb)
-        xs.append((xa + xb, xa, xb, d))
+        xs.append((xa, xb, k, d))
     xs.sort()
     return xs
 
@@ -228,33 +238,25 @@ def _sub_band(
     b: float,
     band: list[Edge],
     evenodd: bool,
-    subsamples: int,
     width: int,
     cells: dict[int, float],
     deltas: dict[int, float],
 ) -> None:
     xs = _pieces(a, b, band)
-    prev_a = prev_b = -math.inf
-    ordered = True
-    for _, xa, xb, _ in xs:
-        if xa < prev_a or xb < prev_b:
-            ordered = False
-            break
-        prev_a, prev_b = xa, xb
-    if ordered:
-        _accumulate(b - a, xs, evenodd, width, cells, deltas)
-        return
-    # Edges cross inside [a, b]: cut at the sub-scanline grid, order by midpoints.
-    s = subsamples
-    grid = [k / s for k in range(math.floor(a * s) + 1, math.ceil(b * s))]
-    cuts = [a, *(g for g in grid if a < g < b), b]
-    for p, q in pairwise(cuts):
-        _accumulate(q - p, _pieces(p, q, band), evenodd, width, cells, deltas)
+    prev = xs[0]
+    for cur in xs[1:]:
+        # The bottom order is by (x at the bottom, x at the top, index); since
+        # cur[0] >= prev[0], the two orders differ exactly when cur[1] < prev[1].
+        if cur[1] < prev[1]:
+            _crossing_band(a, b, band, xs, evenodd, width, cells, deltas)
+            return
+        prev = cur
+    _accumulate(b - a, xs, evenodd, width, cells, deltas)
 
 
 def _accumulate(
     h: float,
-    xs: list[tuple[float, float, float, int]],
+    xs: list[_Piece],
     evenodd: bool,
     width: int,
     cells: dict[int, float],
@@ -262,12 +264,87 @@ def _accumulate(
 ) -> None:
     winding = 0
     inside = False
-    for _, xa, xb, d in xs:
+    for xa, xb, _, d in xs:
         winding += d
         now = (winding & 1) == 1 if evenodd else winding != 0
         if now != inside:
             _edge_area(xa, xb, h if now else -h, width, cells, deltas)
             inside = now
+
+
+def _role(winding_left: int, d: int, evenodd: bool) -> int:
+    """+1 if the region starts at an edge, -1 if it ends there, 0 if neither."""
+    if evenodd:
+        return -1 if winding_left & 1 else 1
+    if winding_left == 0:
+        return 1
+    return -1 if winding_left + d == 0 else 0
+
+
+def _crossing_band(
+    a: float,
+    b: float,
+    band: list[Edge],
+    xs: list[_Piece],
+    evenodd: bool,
+    width: int,
+    cells: dict[int, float],
+    deltas: dict[int, float],
+) -> None:
+    """A sub-band where edges cross: split every edge at its own crossings, exactly."""
+    n = len(xs)
+    h = b - a
+    # events[i]: (y, change of the winding left of piece i below y)
+    events: list[list[tuple[float, int]]] = [[] for _ in range(n)]
+    # Insertion sort of the top order into the bottom order: every pair it
+    # swaps is a pair of pieces that cross inside (a, b), visited once.
+    order = list(range(n))
+    for i in range(1, n):
+        xa_e, xb_e, _, d_e = xs[i]
+        j = i - 1
+        while j >= 0:
+            f = order[j]
+            xa_f, xb_f, _, d_f = xs[f]
+            if xb_f <= xb_e:  # xa_f <= xa_e: f stays left of e
+                break
+            # f is left of e at the top and right of it at the bottom:
+            # xa_f < xa_e (a tie at the top is ordered by x at the bottom)
+            # and xb_f > xb_e, so the crossing is at 0 < t < 1.
+            gap = xa_e - xa_f
+            y = a + h * (gap / (gap + (xb_f - xb_e)))
+            events[i].append((y, -d_f))
+            events[f].append((y, d_e))
+            order[j + 1] = f
+            j -= 1
+        order[j + 1] = i
+    winding = 0
+    for i, (xa, xb, k, d) in enumerate(xs):
+        role = _role(winding, d, evenodd)
+        ev = events[i]
+        if not ev:
+            if role:
+                _edge_area(xa, xb, role * h, width, cells, deltas)
+            winding += d
+            continue
+        ev.sort()
+        _, _, x0, y0, dx, dy, x_max, _ = band[k]
+        w = winding
+        top, x_top = a, xa
+        for y, change in ev:
+            w += change
+            new_role = _role(w, d, evenodd)
+            if new_role == role:
+                continue
+            if y > top:
+                x = x0 + dx * ((y - y0) / dy)
+                x = 0.0 if x < 0.0 else (x_max if x > x_max else x)
+                if role:
+                    _edge_area(x_top, x, role * (y - top), width, cells, deltas)
+                top, x_top = y, x
+            role = new_role
+        if role and b > top:
+            _edge_area(x_top, xb, role * (b - top), width, cells, deltas)
+        winding += d
 
 
 def _edge_area(

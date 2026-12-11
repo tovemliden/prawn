@@ -303,11 +303,10 @@ class prawn.backends.Backend(Protocol)
     property supported_ops
 prawn.backends.PRIORITY: tuple
 class prawn.backends.ReferenceBackend()
-    def __init__(self, *, subsamples: 'int' = 16, threads: 'int' = 1, native_ops: 'bool' = True) -> 'None'
+    def __init__(self, *, threads: 'int' = 1, native_ops: 'bool' = True) -> 'None'
     def available(self) -> 'bool'
     attribute name: str
     def render(self, display_list: 'DisplayList', target: 'Image', *, antialias: 'bool' = True) -> 'None'
-    attribute subsamples: member_descriptor
     property supported_ops
     attribute threads: member_descriptor
 def prawn.backends.available() -> 'list[str]'

@@ -16,6 +16,13 @@ parameter steps):
   (from ``|B''| <= 6 max(...)`` and the chord error ``h^2 / 8 * max|B''|``);
 * elliptical arc: ``R * (1 - cos(dθ / 2))`` with ``R = max(rx, ry)``.
 
+Full ellipses (circles and ellipses, also in batch fallbacks) are
+balanced: their vertices lie slightly outside the curve so a fill has the
+exact area and a stroke the right length, within the same bound (see
+``ellipse``). Arcs and
+Béziers are inscribed (their endpoints are fixed), so they are slightly
+light on the concave side.
+
 The number of segments per curve is capped at ``MAX_CURVE_SEGMENTS`` so that
 absurd inputs cannot exhaust memory; the bound holds whenever the cap is
 not reached. Every curve and arc is charged to the lowering call's vertex
@@ -250,11 +257,32 @@ def flatten_arc(
     out.append(y2)
 
 
-def ellipse(cx: float, cy: float, rx: float, ry: float, tol: float) -> Subpath:
-    """A closed ellipse polygon starting at (cx + rx, cy), heading towards +y (as SVG)."""
+def ellipse(
+    cx: float, cy: float, rx: float, ry: float, tol: float, *, stroke: bool = False
+) -> Subpath:
+    """A closed, balanced ellipse polygon from (cx + rx, cy) towards +y (as SVG).
+
+    An inscribed polygon is systematically small: 4% too little area for a
+    circle of radius 3 at the default tolerance, and too short a perimeter
+    (so a stroke is too light and dashes drift). Instead the n vertices lie
+    on the ellipse scaled by k, chosen for what the polygon is used for:
+
+    * a fill (``stroke=False``): k = sqrt(x / (sin x cos x)) with x = pi / n,
+      so the polygon has exactly the ellipse's area, pi rx ry;
+    * a stroke's centerline (``stroke=True``): k = x / sin x, so for a circle
+      every chord is exactly as long as its arc (the stroke's area and the
+      dash positions are right).
+
+    For a circle the vertices are then (k - 1) r <= r (1 - cos x) outside
+    it and the chord midpoints (1 - k cos x) r <= r (1 - cos x) inside it,
+    so the tolerance bound of an inscribed polygon still holds.
+    """
+    n = max(4, arc_segments(max(rx, ry), _TAU, tol))
+    x = math.pi / n
+    k = x / math.sin(x) if stroke else math.sqrt(x / (math.sin(x) * math.cos(x)))
+    rx, ry = rx * k, ry * k
     out = [cx + rx, cy]
     a = ArcCenter(cx, cy, rx, ry, 0.0, 0.0, _TAU)
-    n = max(4, arc_segments(max(rx, ry), _TAU, tol))
     _arc_points(a, tol, out, n)
     return Subpath(out, True, bytearray(b"\x01" * (len(out) // 2)))
 

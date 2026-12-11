@@ -181,10 +181,9 @@ def test_curve_tolerance_is_in_device_space() -> None:
     small = fill_items(doc(circle))[0][2][0]
     big = fill_items(doc(pw.Group([circle], transform=pw.Affine.scale(100))))[0][2][0]
     assert len(big) > 4 * len(small)
-    for i in range(0, len(big), 2):
-        assert math.hypot(big[i], big[i + 1]) == pytest.approx(100, abs=1e-4)
-    # polygon area within the tolerance band of the true circle
-    assert math.pi * 100**2 - 2 * math.pi * 100 * 0.1 <= shoelace(big) <= math.pi * 100**2
+    for i in range(0, len(big), 2):  # area-balanced: vertices within 0.1 px outside
+        assert 100 <= math.hypot(big[i], big[i + 1]) <= 100.1
+    assert shoelace(big) == pytest.approx(math.pi * 100**2, rel=1e-6)
     coarse = fill_items(doc(circle), tolerance=0.5)[0][2][0]
     assert len(coarse) <= len(small)
 

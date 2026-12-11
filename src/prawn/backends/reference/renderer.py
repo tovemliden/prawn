@@ -1,5 +1,7 @@
 """The reference backend: walks a display list and paints it (docs/DISPLAYLIST.md 4)."""
 
+import array
+import dataclasses
 from concurrent.futures import ThreadPoolExecutor
 
 from prawn._validate import describe
@@ -15,6 +17,7 @@ from prawn.lower.displaylist import (
     LayerBegin,
     LayerEnd,
     Op,
+    PaintColumn,
     Rects,
 )
 from prawn.raster.image import Image
@@ -36,8 +39,8 @@ def _positive_int(value: object, name: str) -> int:
 class ReferenceBackend:
     """Pure Python rasterizer; always available.
 
-    ``subsamples`` is S, the number of sub-scanlines per pixel row used where
-    polygon edges cross (DESIGN.md 7.2). ``threads`` > 1 renders horizontal
+    Coverage is the exact area of each shape in each pixel (DESIGN.md 7.2).
+    ``threads`` > 1 renders horizontal
     bands of the image on that many threads (useful on free-threaded
     Python); the result is identical to ``threads=1``. ``native_ops=False``
     renders everything through ``FillPolygons`` (for testing the fallback).
@@ -45,10 +48,9 @@ class ReferenceBackend:
 
     name = "reference"
 
-    __slots__ = ("_native", "subsamples", "threads")
+    __slots__ = ("_native", "threads")
 
-    def __init__(self, *, subsamples: int = 16, threads: int = 1, native_ops: bool = True) -> None:
-        self.subsamples = _positive_int(subsamples, "subsamples")
+    def __init__(self, *, threads: int = 1, native_ops: bool = True) -> None:
         self.threads = _positive_int(threads, "threads")
         if not isinstance(native_ops, bool):
             raise ValidationError(
@@ -58,21 +60,20 @@ class ReferenceBackend:
 
     @property
     def supported_ops(self) -> frozenset[str]:
+        """``FillPolygons``, ``Circles`` and ``Rects`` (only ``FillPolygons`` if not native_ops)."""
         return _NATIVE if self._native else _FALLBACK_ONLY
 
     def available(self) -> bool:
+        """Always True: the reference backend is pure Python."""
         return True
 
     def __repr__(self) -> str:
-        return (
-            f"ReferenceBackend(subsamples={self.subsamples}, threads={self.threads},"
-            f" native_ops={self._native})"
-        )
+        return f"ReferenceBackend(threads={self.threads}, native_ops={self._native})"
 
     def render(self, display_list: DisplayList, target: Image, *, antialias: bool = True) -> None:
         """Composite ``display_list`` onto ``target`` (validates the list first)."""
         ops = display_list.decode()
-        job = _Job(ops, display_list, antialias, self.subsamples)
+        job = _Job(ops, display_list, antialias)
         width, height = target.width, target.height
         stride = 4 * width
         bands = min(self.threads, height)
@@ -81,6 +82,7 @@ class ReferenceBackend:
             return
         bounds = [height * k // bands for k in range(bands + 1)]
         data = target.data
+        job.ops = detach(ops)
 
         def band(lo: int, hi: int) -> bytearray:
             buf = bytearray(data[lo * stride : hi * stride])
@@ -93,18 +95,51 @@ class ReferenceBackend:
             data[lo * stride : hi * stride] = buf
 
 
+def _copy(value: object) -> object:
+    if isinstance(value, memoryview):
+        if value.format == "B":
+            return bytes(value)
+        out = array.array(value.format.lstrip("@=<"))
+        out.frombytes(value.tobytes())
+        return out
+    if isinstance(value, PaintColumn) and isinstance(value.rgba, memoryview):
+        return value._replace(rgba=bytes(value.rgba))
+    return value
+
+
+def detach(ops: list[Op]) -> list[Op]:
+    """Copies of ``ops`` that hold bytes and arrays instead of memoryviews.
+
+    The bands of a threaded render share the ops. On free-threaded Python,
+    slicing one memoryview from several threads races on the export count
+    of its buffer (CPython does not synchronize it), which can release the
+    buffer under a live view; bytes and arrays are safe to slice
+    concurrently. The copy is made once, before the threads start, and
+    costs one pass over the pools.
+    """
+    out: list[Op] = []
+    for op in ops:
+        changes = {}
+        for f in dataclasses.fields(op):
+            value = getattr(op, f.name)
+            copied = _copy(value)
+            if copied is not value:
+                changes[f.name] = copied
+        out.append(dataclasses.replace(op, **changes) if changes else op)  # type: ignore[arg-type]
+    return out
+
+
 class _Job:
     """One render: the decoded ops and settings, run on one band of rows at a time."""
 
-    __slots__ = ("antialias", "background", "height", "ops", "subsamples", "width")
+    __slots__ = ("antialias", "background", "height", "ops", "width")
 
-    def __init__(self, ops: list[Op], dl: DisplayList, antialias: bool, subsamples: int) -> None:
+    def __init__(self, ops: list[Op], dl: DisplayList, antialias: bool) -> None:
         self.ops = ops
         self.background: Color | None = dl.background
         self.width = dl.width
         self.height = dl.height
         self.antialias = antialias
-        self.subsamples = subsamples
 
     def run(self, buf: bytearray, width: int, lo: int, hi: int) -> None:
         """Paint rows [lo, hi) into ``buf``, which holds exactly those rows."""
@@ -126,7 +161,6 @@ class _Job:
                             contours,
                             scanline.EVENODD if rule == "evenodd" else scanline.NONZERO,
                             antialias=aa,
-                            subsamples=self.subsamples,
                         )
             elif isinstance(op, Circles):
                 _circles(surface, op, aa)
