@@ -5,7 +5,7 @@ thread and per asyncio task. There are three ways to set them:
 
 * ``Canvas(..., limits=Limits(max_batch_length=10**8))`` for one canvas;
 * ``with Limits(max_depth=16).use(): ...`` for everything built inside the
-  block (model constructors, and later the SVG and font readers);
+  block (model constructors, the SVG and font readers, lowering);
 * otherwise the defaults of ``Limits()`` apply.
 """
 
@@ -41,6 +41,9 @@ class Limits:
     """Maximum size of SVG input, in bytes."""
     max_font_bytes: int = 64 * 1024 * 1024
     """Maximum size of a font file, in bytes."""
+    max_lowered_vertices: int = 100_000_000
+    """Maximum number of vertices one lowering call may make from curves, arcs,
+    round joins and caps, and dashes (the parts that multiply the input)."""
 
     def __post_init__(self) -> None:
         for f in fields(self):
