@@ -7,6 +7,11 @@ on:
 permissions:
   contents: read
 
+env:
+  # Use uv's own Python builds everywhere, not the runner's system Python,
+  # so every OS tests the same interpreter.
+  UV_PYTHON_PREFERENCE: only-managed
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true

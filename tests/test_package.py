@@ -24,11 +24,15 @@ def test_core_has_no_runtime_dependencies() -> None:
 
 
 def test_importing_prawn_pulls_in_no_third_party_modules() -> None:
-    # A fresh interpreter, so modules loaded by pytest itself don't count.
+    # A fresh interpreter, so modules loaded by pytest don't count. Only modules
+    # that `import prawn` adds are checked; the interpreter may load its own
+    # startup modules first (e.g. a distribution's sitecustomize).
     code = (
-        "import sys, prawn\n"
-        "names = {n.split('.')[0] for n in sys.modules}\n"
-        "print(sorted(n for n in names if n not in sys.stdlib_module_names"
+        "import sys\n"
+        "before = set(sys.modules)\n"
+        "import prawn\n"
+        "added = {n.split('.')[0] for n in set(sys.modules) - before}\n"
+        "print(sorted(n for n in added if n not in sys.stdlib_module_names"
         " and n != 'prawn' and not n.startswith('_')))"
     )
     result = subprocess.run(  # noqa: S603 - fixed command, no user input
