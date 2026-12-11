@@ -237,9 +237,16 @@ Text is part of v1, so its API is designed before the freeze.
   (selectable, searchable, small). An option, `to_svg(text="outlines")`,
   converts text to `<path>` outlines that look exactly like the raster output.
 
-**Pending: which writing systems render correctly** (see §12). The API takes
-any Unicode `str` either way, so this decision doesn't affect the frozen API,
-only how much shaping work the lowering pass does.
+- **Writing systems (v1).** Western scripts, left to right: Latin
+  (including accented letters), Greek and Cyrillic, plus digits, punctuation
+  and common symbols (math, arrows, units). Shaping is character → glyph
+  mapping, kerning and standard ligatures. The API takes any Unicode `str`.
+  A character the font has no glyph for is drawn as the font's `.notdef`
+  glyph (usually a box) and reported in a warning, never dropped silently.
+  CJK works if the user loads a font that covers it. Right-to-left and
+  complex scripts (Arabic, Hebrew, Indic) are out of scope for v1. They can
+  be added later, for example as an optional native shaper, without changing
+  the API.
 
 **API sketch**
 
@@ -262,7 +269,7 @@ m = font.measure("Δt = 3.2 ms", size=14)  # width, ascent, descent, bbox
    (ligatures) tables. Fonts are untrusted input: every offset and length is
    bounds-checked, and `Limits` cap glyph counts and table sizes.
 2. *Shaping*: characters → glyph IDs and positions (mapping, kerning,
-   ligatures, plus whatever the script decision requires).
+   standard ligatures).
 3. *Lowering*: glyph outlines become paths, which follow the normal
    flatten → `FillPolygons` route. A specialized `Glyphs` op (glyph ID,
    position, size, color, plus a reference to cached outlines) lets backends
@@ -540,7 +547,6 @@ versioning: removals and breaking changes only in a major version.
    also arbitrary iterables, with a copy?
 7. ~~**Text.**~~ **Decided: in v1**, with a bundled font plus user fonts,
    and `<text>` or outline SVG output (§4.6).
-8. **Writing systems for text.** Left-to-right simple scripts (Latin, Greek,
-   Cyrillic), plus CJK, or all scripts including bidirectional and complex
-   shaping (Arabic, Hebrew, Indic)?
+8. ~~**Writing systems for text.**~~ **Decided: Western scripts** (Latin,
+   Greek, Cyrillic), left to right (§4.6).
 9. **hypothesis** as a development dependency for property-based tests?
