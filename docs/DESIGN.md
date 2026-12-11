@@ -31,8 +31,9 @@ OpenGL and Intel AMX. All backends must pass one shared conformance test suite.
 
 ### Non-goals (v1)
 
-- Gradients, patterns, clip paths, masks, filters, text, images and CSS
-  stylesheets. The model leaves room for them later (§4.6).
+- Gradients, patterns, clip paths, masks, filters, images and CSS
+  stylesheets. The model leaves room for them later (§4.7). Text *is* in v1
+  (§4.6).
 - Full SVG 1.1/2 conformance. prawn reads *its subset* of SVG and rejects or
   drops the rest explicitly, never silently.
 - Animation, interactivity and a GUI toolkit.
@@ -219,12 +220,68 @@ validation dominates, we add a trusted fast path for batches only.
   attribute or value raises `UnsupportedFeatureError`. With `strict=False`,
   unsupported parts are dropped and reported in a returned list of warnings.
 - **Round-trip property.** `parse(to_svg(doc)) == doc` for every valid
-  `doc`. This is tested property-based (§9.3).
+  `doc`. This is tested property-based (§9.1).
 
-### 4.6 Extension points (post-v1)
+### 4.6 Text
 
-`Paint` (gradients and patterns), `Group.clip`, a `Text` node and an `Image`
-node are reserved names. Each is added only together with its conformance
+Text is part of v1, so its API is designed before the freeze.
+
+**Decided**
+
+- **Fonts.** One openly licensed font (SIL Open Font License, which is
+  compatible with any license prawn picks later) ships inside the package as
+  the default, so text renders identically on every machine. Proposed: Noto
+  Sans. Users can also load their own `.ttf` / `.otf` files. There is no
+  system font lookup, because it would make output machine-dependent.
+- **SVG output.** Text is written as real `<text>` elements by default
+  (selectable, searchable, small). An option, `to_svg(text="outlines")`,
+  converts text to `<path>` outlines that look exactly like the raster output.
+
+**Pending: which writing systems render correctly** (see §12). The API takes
+any Unicode `str` either way, so this decision doesn't affect the frozen API,
+only how much shaping work the lowering pass does.
+
+**API sketch**
+
+```python
+font = pw.Font.default()                  # bundled font
+font = pw.Font.load("MyFont.otf")         # user font, parsed and validated
+c.text(100, 50, "Δt = 3.2 ms", font=font, size=14, fill="black",
+       anchor="middle", baseline="alphabetic")
+c.texts(x=xs, y=ys, text=labels, size=10)  # batched labels for plots
+m = font.measure("Δt = 3.2 ms", size=14)  # width, ascent, descent, bbox
+```
+
+`measure()` is essential for plot layout, so it is part of the core API.
+
+**Pipeline.** Text never reaches a backend as text:
+
+1. *Font parsing* (`prawn.font`, pure Python): the sfnt container and the
+   `cmap`, `head`, `hhea`, `hmtx`, `maxp`, `loca`/`glyf` (TrueType quadratic
+   outlines), `CFF` (cubic outlines), `kern`/`GPOS` (kerning) and `GSUB`
+   (ligatures) tables. Fonts are untrusted input: every offset and length is
+   bounds-checked, and `Limits` cap glyph counts and table sizes.
+2. *Shaping*: characters → glyph IDs and positions (mapping, kerning,
+   ligatures, plus whatever the script decision requires).
+3. *Lowering*: glyph outlines become paths, which follow the normal
+   flatten → `FillPolygons` route. A specialized `Glyphs` op (glyph ID,
+   position, size, color, plus a reference to cached outlines) lets backends
+   that support it, such as a GL glyph atlas, render many labels fast.
+   Backends without it get the fallback, as in §5.1.
+4. No hinting: glyphs are rendered from unhinted outlines with the normal
+   analytic anti-aliasing. That keeps every backend consistent and is how
+   most modern renderers work at plot-label sizes.
+
+The SVG reader accepts `<text>` with prawn's supported attributes
+(`x`, `y`, `font-family`, `font-size`, `text-anchor`,
+`dominant-baseline`, fill and stroke). `font-family` resolves only to the
+bundled font or fonts the caller registered; anything else is an error in
+strict mode.
+
+### 4.7 Extension points (post-v1)
+
+`Paint` (gradients and patterns), `Group.clip` and an `Image` node are
+reserved names. Each is added only together with its conformance
 tests on the reference backend.
 
 ---
@@ -330,6 +387,7 @@ prawn/
 │   ├── errors.py
 │   ├── color.py  geometry.py  limits.py
 │   ├── model/                  # nodes, style, batches, validation
+│   ├── font/                   # sfnt parsing, shaping, bundled font
 │   ├── svg/                    # writer.py, reader.py
 │   ├── lower/                  # resolve, flatten, stroke, displaylist
 │   ├── raster/                 # image.py, png.py, backend.py, registry.py
@@ -399,9 +457,17 @@ As an optional CI cross-check, the reference is also compared against
 
 ### 9.3 Tooling
 
-The runtime needs nothing beyond the stdlib. Dev and test tools (pytest,
-hypothesis, ruff, mypy in strict mode) are development-only dependencies,
-declared under `[project.optional-dependencies] dev`.
+The runtime needs nothing beyond the stdlib. Development uses:
+
+- **uv** for environments, locking (`uv.lock`), running and building;
+- **pytest** for tests;
+- **ruff** for linting and formatting;
+- **ty** for type checking.
+
+These are declared as a development dependency group in `pyproject.toml`
+(`[dependency-groups] dev`) and are never installed with the package.
+Whether to add **hypothesis** for the property-based tests (§9.1, item 3) is
+still open (§12).
 
 ### 9.4 CI matrix
 
@@ -446,6 +512,7 @@ versioning: removals and breaking changes only in a major version.
 | **M2** SVG I/O | writer, hardened reader, strict/lenient modes | Round-trip property passes; hostile-input suite passes |
 | **M3** Lowering | resolve, flatten, stroke, dash, display list | Geometry property tests pass |
 | **M4** Reference rasterizer | `Image`, PNG, sparse-scanline AA, analytic circles | Area invariants pass; goldens generated and reviewed |
+| **M4.5** Text | font parsing (glyf, CFF), shaping, `Text` node, `measure()`, SVG `<text>` and outline output | Text conformance scenes pass; hostile-font suite passes |
 | **M5** API freeze candidate (0.9) | benchmarks, docs, examples | API manifest locked for review |
 | **M6** `rust` | scalar port + batch kernels, multithreaded | Full conformance suite passes |
 | **M7** `rust-avx512` | SIMD kernels | Conformance passes; benchmark speedup vs. `rust` |
@@ -471,5 +538,9 @@ versioning: removals and breaking changes only in a major version.
    (portable compute, adds a dependency to `prawn-gl` only)?
 6. **Batch input types.** Accept any buffer-protocol object (proposed), or
    also arbitrary iterables, with a copy?
-7. **Text.** Out of scope for v1. Is it needed at all, for example for plot
-   labels?
+7. ~~**Text.**~~ **Decided: in v1**, with a bundled font plus user fonts,
+   and `<text>` or outline SVG output (§4.6).
+8. **Writing systems for text.** Left-to-right simple scripts (Latin, Greek,
+   Cyrillic), plus CJK, or all scripts including bidirectional and complex
+   shaping (Arabic, Hebrew, Indic)?
+9. **hypothesis** as a development dependency for property-based tests?
