@@ -9,7 +9,9 @@ runtime dependencies.
 
 **Status:** 0.9 API freeze candidate (milestone M5). The public API is
 recorded in [`tests/api/public_api.txt`](tests/api/public_api.txt) and open
-for review before 1.0. Only the pure Python reference backend exists so far.
+for review before 1.0. Besides the pure Python reference backend there is a
+Rust backend, [`prawn-rs`](native/prawn-rs/README.md) (M6), a separate
+distribution built from source for now.
 See [docs/DESIGN.md](docs/DESIGN.md) for the design and roadmap.
 
 ## Quick start
@@ -110,7 +112,7 @@ An `Image` exposes the buffer protocol, so `numpy.asarray(img)` is a
 ### Choose a backend
 
 ```python
-pw.backends.available()  # ['reference'] today; native backends add themselves
+pw.backends.available()  # ['rust', 'reference'] with prawn-rs installed
 img = c.render(backend="reference")  # by name
 img = c.render(backend=pw.backends.ReferenceBackend(threads=4))  # or an object
 img = c.render(antialias=False)  # every pixel fully in or out

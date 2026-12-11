@@ -1,0 +1,34 @@
+[project]
+name = "prawn-rs"
+version = "0.9.0.dev0"
+description = "Rust rasterizer backends for prawn (multithreaded, exact coverage)."
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = ["prawn"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: Free Threading :: 2 - Beta",
+    "Programming Language :: Rust",
+    "Topic :: Multimedia :: Graphics",
+]
+
+# The registry (DESIGN.md 7.1) finds backends through this group; the name
+# is the backend's name. `rust-avx512` and `rust-amx` will be added here.
+[project.entry-points."prawn.backends"]
+rust = "prawn_rs:RustBackend"
+
+[build-system]
+requires = ["maturin>=1.9,<2"]
+build-backend = "maturin"
+
+[tool.maturin]
+# Version-specific wheels (cp314, cp314t): abi3 cannot target free-threaded builds.
+python-source = "python"
+module-name = "prawn_rs._native"
+features = ["python"]
+profile = "release"
+
+[tool.uv.sources]
+prawn = { path = "../..", editable = true }

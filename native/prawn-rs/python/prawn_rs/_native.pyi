@@ -1,0 +1,44 @@
+"""Type stubs for the Rust extension module (src/python.rs)."""
+
+from collections.abc import Buffer
+
+FORMAT_VERSION: int
+
+def render(
+    kernel: str,
+    width: float,
+    height: float,
+    background: tuple[int, int, int, int] | None,
+    n_ops: int,
+    ops: Buffer,
+    f32s: Buffer,
+    u32s: Buffer,
+    u8s: Buffer,
+    target: Buffer,
+    target_width: int,
+    target_height: int,
+    antialias: bool = True,
+    threads: int = 0,
+) -> None: ...
+def render_bytes(
+    kernel: str,
+    data: Buffer,
+    target: Buffer,
+    target_width: int,
+    target_height: int,
+    antialias: bool = True,
+    threads: int = 0,
+) -> None: ...
+def validate(
+    width: float,
+    height: float,
+    background: tuple[int, int, int, int] | None,
+    n_ops: int,
+    ops: Buffer,
+    f32s: Buffer,
+    u32s: Buffer,
+    u8s: Buffer,
+) -> int: ...
+def validate_bytes(data: Buffer) -> int: ...
+def kernels() -> list[str]: ...
+def default_threads() -> int: ...

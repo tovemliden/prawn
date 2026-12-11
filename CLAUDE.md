@@ -17,6 +17,23 @@ uv run ty check                      # type check
 uv run pytest tests/api --update-api # after a deliberate public API change
 ```
 
+Native backends (separate distributions under `native/`, never a dependency
+of the core or of the default `uv sync`). The Rust backend, `prawn-rs`
+(details in `native/prawn-rs/README.md`):
+
+```sh
+uv pip install -e native/prawn-rs                               # build + install into .venv
+uv pip install --python .venv-ft/bin/python -e native/prawn-rs  # and into .venv-ft
+uv run pytest native/prawn-rs/tests                             # its own tests; `uv run pytest`
+                                                                # then covers it too
+(cd native/prawn-rs && cargo test && cargo fmt --check \
+  && cargo clippy --all-targets -- -D warnings \
+  && cargo clippy --all-targets --features python -- -D warnings)
+```
+
+Re-run the install after changing Rust code, and after a plain `uv sync`
+(it removes packages it did not install; `uv sync --inexact` keeps them).
+
 Run the free-threaded tests in their own environment, never in the shared
 `.venv`: `UV_PROJECT_ENVIRONMENT=.venv-ft uv run --python 3.14t pytest`.
 (`uv run --python 3.14t` alone switches `.venv` to the free-threaded build,

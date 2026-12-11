@@ -59,3 +59,18 @@ def test_bad_arguments_are_rejected(bench: ModuleType) -> None:
         bench.parse_args(["--scenes", "hexagons"])
     with pytest.raises(SystemExit):
         bench.parse_args(["--name", "../escape"])
+
+
+def test_speedups_compare_every_backend_with_the_reference(bench: ModuleType) -> None:
+    results = [
+        {"stage": "raster", "scene": "rects", "n": 10, "backend": "reference", "seconds": 2.0},
+        {"stage": "raster", "scene": "rects", "n": 10, "backend": "fast", "seconds": 0.5},
+        {"stage": "raster", "scene": "rects", "n": 99, "backend": "reference", "estimate_s": 9.0,
+         "skipped": "over budget"},
+        {"stage": "raster", "scene": "rects", "n": 99, "backend": "fast", "seconds": 0.1},
+        {"stage": "lower", "scene": "rects", "n": 10, "backend": "fast", "seconds": 0.1},
+    ]  # fmt: skip
+    assert bench.speedups(results) == [
+        {"scene": "rects", "n": 10, "backend": "fast", "speedup": 4.0, "estimated": False},
+        {"scene": "rects", "n": 99, "backend": "fast", "speedup": 90.0, "estimated": True},
+    ]

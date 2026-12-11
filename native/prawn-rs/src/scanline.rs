@@ -1,0 +1,577 @@
+//! Polygon filling: sparse scanline with exact area coverage, also where edges cross.
+//!
+//! A line-by-line port of `prawn.backends.reference.scanline` (read its
+//! docstring for the algorithm): edges are clipped to the band's rows and
+//! to the canvas columns (off-canvas parts become vertical edges on the
+//! border), every pixel row is cut at edge endpoints into sub-bands, the
+//! pieces of a sub-band are sorted and walked, and crossings inside a
+//! sub-band are found by an insertion sort and cut exactly. Every float
+//! operation is the reference's, in the reference's order, so the
+//! coverage is bit-for-bit the reference's and so are the pixels.
+//!
+//! The only structural difference: the reference accumulates a row in two
+//! dicts (`cells`, `deltas`) and walks their sorted keys; here they are
+//! dense arrays over the touched column range. Adding 0.0 for an untouched
+//! column changes no sum, so the coverage is the same.
+
+use crate::kernels::Kernels;
+use crate::kernels::scalar::COVERAGE_EPS;
+use crate::surface::SpanSink;
+use std::cmp::Ordering;
+
+/// A piece `y0 <= y <= y1` of the segment from `(xa, ya)` down to
+/// `(xa + dx, ya + dy)`, `dy > 0`, with direction +1 (downward) or -1.
+#[derive(Debug, Clone, Copy)]
+pub struct Edge {
+    pub y0: f64,
+    pub y1: f64,
+    xa: f64,
+    ya: f64,
+    dx: f64,
+    dy: f64,
+    x_max: f64,
+    dir: i64,
+}
+
+impl Edge {
+    #[inline]
+    fn x_at(&self, y: f64) -> f64 {
+        let x = self.xa + self.dx * ((y - self.ya) / self.dy);
+        clamp(x, self.x_max)
+    }
+}
+
+#[inline]
+fn clamp(x: f64, x_max: f64) -> f64 {
+    if x < 0.0 {
+        0.0
+    } else if x > x_max {
+        x_max
+    } else {
+        x
+    }
+}
+
+#[inline]
+fn cmp(a: f64, b: f64) -> Ordering {
+    a.partial_cmp(&b).unwrap_or(Ordering::Equal)
+}
+
+/// Python's `math.floor` / `math.ceil` to an int, saturating (callers clamp
+/// the result to the canvas, where saturation changes nothing).
+#[inline]
+pub fn floor_i(x: f64) -> i64 {
+    x.floor() as i64
+}
+
+#[inline]
+pub fn ceil_i(x: f64) -> i64 {
+    x.ceil() as i64
+}
+
+/// (x at the top, x at the bottom, index in the active list, direction).
+type Piece = (f64, f64, usize, i64);
+
+/// Reusable buffers for polygon filling (one per band of a render).
+#[derive(Default)]
+pub struct PolyScratch {
+    edges: Vec<Edge>,
+    active: Vec<Edge>,
+    members: Vec<usize>,
+    by_start: Vec<usize>,
+    by_end: Vec<usize>,
+    cuts: Vec<f64>,
+    pieces: Vec<Piece>,
+    events: Vec<(usize, f64, i64)>,
+    order: Vec<usize>,
+    cells: Vec<f64>,
+    deltas: Vec<f64>,
+    cov: Vec<f64>,
+    kmin: usize,
+    kmax: usize,
+    touched: bool,
+    sampled: Vec<(f64, i64)>,
+}
+
+impl PolyScratch {
+    pub fn new() -> PolyScratch {
+        PolyScratch::default()
+    }
+
+    /// Start a new shape (forget the edges of the last one).
+    pub fn begin(&mut self) {
+        self.edges.clear();
+    }
+
+    pub fn n_edges(&self) -> usize {
+        self.edges.len()
+    }
+
+    /// Add one closed contour of float32 vertices (fewer than 3 have no area).
+    pub fn add_contour_f32(&mut self, xy: &[f32], width: f64, y_lo: f64, y_hi: f64) {
+        let n = xy.len() / 2;
+        if n < 3 {
+            return;
+        }
+        let (mut px, mut py) = (xy[2 * n - 2] as f64, xy[2 * n - 1] as f64);
+        for k in 0..n {
+            let (x, y) = (xy[2 * k] as f64, xy[2 * k + 1] as f64);
+            if py != y {
+                add_edge(&mut self.edges, px, py, x, y, width, y_lo, y_hi);
+            }
+            (px, py) = (x, y);
+        }
+    }
+
+    /// Add one closed contour of float64 vertices.
+    pub fn add_contour_f64(&mut self, xy: &[f64], width: f64, y_lo: f64, y_hi: f64) {
+        let n = xy.len() / 2;
+        if n < 3 {
+            return;
+        }
+        let (mut px, mut py) = (xy[2 * n - 2], xy[2 * n - 1]);
+        for k in 0..n {
+            let (x, y) = (xy[2 * k], xy[2 * k + 1]);
+            if py != y {
+                add_edge(&mut self.edges, px, py, x, y, width, y_lo, y_hi);
+            }
+            (px, py) = (x, y);
+        }
+    }
+
+    /// Fill the region of the edges added since `begin` into `sink`.
+    pub fn fill<S: SpanSink, K: Kernels + ?Sized>(
+        &mut self,
+        sink: &mut S,
+        k: &K,
+        evenodd: bool,
+        antialias: bool,
+    ) {
+        if self.edges.is_empty() {
+            return;
+        }
+        // Stable, like Python's list.sort: equal y0 keep contour order.
+        self.edges.sort_by(|a, b| cmp(a.y0, b.y0));
+        if antialias {
+            self.fill_coverage(sink, k, evenodd);
+        } else {
+            self.fill_sampled(sink, evenodd);
+        }
+    }
+
+    fn fill_coverage<S: SpanSink, K: Kernels + ?Sized>(
+        &mut self,
+        sink: &mut S,
+        k: &K,
+        evenodd: bool,
+    ) {
+        let width = sink.width();
+        if width <= 0 {
+            return;
+        }
+        let w = width as usize;
+        if self.cells.len() < w {
+            self.cells.resize(w, 0.0);
+            self.deltas.resize(w, 0.0);
+            self.cov.resize(w, 0.0);
+        }
+        self.touched = false;
+        let n = self.edges.len();
+        let y_max = self
+            .edges
+            .iter()
+            .map(|e| e.y1)
+            .fold(f64::NEG_INFINITY, f64::max);
+        let y_end = sink.y_hi().min(ceil_i(y_max));
+        let mut j = sink.y_lo().max(floor_i(self.edges[0].y0));
+        let mut i = 0;
+        self.active.clear();
+        while j < y_end {
+            let top = j as f64;
+            let bottom = top + 1.0;
+            while i < n && self.edges[i].y0 < bottom {
+                self.active.push(self.edges[i]);
+                i += 1;
+            }
+            self.active.retain(|e| e.y1 > top);
+            if self.active.is_empty() {
+                if i >= n {
+                    break;
+                }
+                j = (j + 1).max(floor_i(self.edges[i].y0));
+                continue;
+            }
+            self.cuts.clear();
+            self.cuts.push(top);
+            self.cuts.push(bottom);
+            for e in &self.active {
+                if e.y0 > top {
+                    self.cuts.push(e.y0);
+                }
+                if e.y1 < bottom {
+                    self.cuts.push(e.y1);
+                }
+            }
+            self.cuts.sort_by(|a, b| cmp(*a, *b));
+            self.cuts.dedup_by(|a, b| a == b);
+            // The sub-band (a, b) holds the active edges with y0 <= a and
+            // y1 >= b (the reference filters the active list per sub-band).
+            // Sweeping the cuts upward, an edge joins at its y0 and leaves
+            // once b passes its y1, so membership is kept incrementally:
+            // O(n log n) per row instead of O(cuts * active). Members stay
+            // sorted by active index, the order the reference's filter keeps.
+            let n_act = self.active.len();
+            self.by_start.clear();
+            self.by_start.extend(0..n_act);
+            self.by_end.clear();
+            self.by_end.extend(0..n_act);
+            let act = &self.active;
+            self.by_start.sort_by(|&p, &q| cmp(act[p].y0, act[q].y0));
+            self.by_end.sort_by(|&p, &q| cmp(act[p].y1, act[q].y1));
+            self.members.clear();
+            let (mut si, mut ei) = (0, 0);
+            for c in 0..self.cuts.len() - 1 {
+                let (a, b) = (self.cuts[c], self.cuts[c + 1]);
+                while si < n_act && self.active[self.by_start[si]].y0 <= a {
+                    let idx = self.by_start[si];
+                    if let Err(pos) = self.members.binary_search(&idx) {
+                        self.members.insert(pos, idx);
+                    }
+                    si += 1;
+                }
+                while ei < n_act && self.active[self.by_end[ei]].y1 < b {
+                    if let Ok(pos) = self.members.binary_search(&self.by_end[ei]) {
+                        self.members.remove(pos);
+                    }
+                    ei += 1;
+                }
+                if !self.members.is_empty() {
+                    self.sub_band(a, b, evenodd, w);
+                }
+            }
+            self.emit_row(sink, k, j, w);
+            j += 1;
+        }
+    }
+
+    fn sub_band(&mut self, a: f64, b: f64, evenodd: bool, width: usize) {
+        self.pieces.clear();
+        for &k in &self.members {
+            let e = &self.active[k];
+            let xa = clamp(e.xa + e.dx * ((a - e.ya) / e.dy), e.x_max);
+            let xb = clamp(e.xa + e.dx * ((b - e.ya) / e.dy), e.x_max);
+            self.pieces.push((xa, xb, k, e.dir));
+        }
+        self.pieces.sort_by(|p, q| {
+            cmp(p.0, q.0)
+                .then_with(|| cmp(p.1, q.1))
+                .then_with(|| p.2.cmp(&q.2))
+        });
+        // The bottom order is by (x at the bottom, x at the top, index); since
+        // cur.0 >= prev.0, the two orders differ exactly when cur.1 < prev.1.
+        let crossing = self.pieces.windows(2).any(|w| w[1].1 < w[0].1);
+        if crossing {
+            self.crossing_band(a, b, evenodd, width);
+        } else {
+            let h = b - a;
+            let mut winding = 0i64;
+            let mut inside = false;
+            for idx in 0..self.pieces.len() {
+                let (xa, xb, _, d) = self.pieces[idx];
+                winding += d;
+                let now = if evenodd {
+                    winding & 1 == 1
+                } else {
+                    winding != 0
+                };
+                if now != inside {
+                    self.edge_area(xa, xb, if now { h } else { -h }, width);
+                    inside = now;
+                }
+            }
+        }
+    }
+
+    fn crossing_band(&mut self, a: f64, b: f64, evenodd: bool, width: usize) {
+        let n = self.pieces.len();
+        let h = b - a;
+        self.events.clear();
+        self.order.clear();
+        self.order.extend(0..n);
+        // Insertion sort of the top order into the bottom order: every pair it
+        // swaps is a pair of pieces that cross inside (a, b), visited once.
+        for i in 1..n {
+            let (xa_e, xb_e, _, d_e) = self.pieces[i];
+            let mut j = i;
+            while j > 0 {
+                let f = self.order[j - 1];
+                let (xa_f, xb_f, _, d_f) = self.pieces[f];
+                if xb_f <= xb_e {
+                    break;
+                }
+                let gap = xa_e - xa_f;
+                let y = a + h * (gap / (gap + (xb_f - xb_e)));
+                self.events.push((i, y, -d_f));
+                self.events.push((f, y, d_e));
+                self.order[j] = f;
+                j -= 1;
+            }
+            self.order[j] = i;
+        }
+        // Per piece, its events sorted by (y, change), as the reference sorts tuples.
+        self.events.sort_by(|p, q| {
+            p.0.cmp(&q.0)
+                .then_with(|| cmp(p.1, q.1))
+                .then_with(|| p.2.cmp(&q.2))
+        });
+        let mut winding = 0i64;
+        let mut ev = 0usize;
+        for i in 0..n {
+            let (xa, xb, k, d) = self.pieces[i];
+            let mut role = role_of(winding, d, evenodd);
+            let ev_start = ev;
+            while ev < self.events.len() && self.events[ev].0 == i {
+                ev += 1;
+            }
+            if ev == ev_start {
+                if role != 0 {
+                    self.edge_area(xa, xb, role as f64 * h, width);
+                }
+                winding += d;
+                continue;
+            }
+            let e = self.active[k];
+            let mut w = winding;
+            let (mut top, mut x_top) = (a, xa);
+            for q in ev_start..ev {
+                let (_, y, change) = self.events[q];
+                w += change;
+                let new_role = role_of(w, d, evenodd);
+                if new_role == role {
+                    continue;
+                }
+                if y > top {
+                    let x = clamp(e.xa + e.dx * ((y - e.ya) / e.dy), e.x_max);
+                    if role != 0 {
+                        self.edge_area(x_top, x, role as f64 * (y - top), width);
+                    }
+                    (top, x_top) = (y, x);
+                }
+                role = new_role;
+            }
+            if role != 0 && b > top {
+                self.edge_area(x_top, xb, role as f64 * (b - top), width);
+            }
+            winding += d;
+        }
+    }
+
+    /// Add, per column, the `h`-signed area of the sub-band right of the edge.
+    #[inline]
+    fn edge_area(&mut self, xa: f64, xb: f64, h: f64, width: usize) {
+        let (xa, xb) = if xa > xb { (xb, xa) } else { (xa, xb) };
+        let c0 = xa as i64; // xa >= 0: int() is floor
+        let wi = width as i64;
+        if c0 >= wi {
+            return; // on the right canvas border: nothing inside is to its right
+        }
+        let c1 = c0.max(ceil_i(xb) - 1);
+        let c0u = c0 as usize;
+        if c0 == c1 {
+            self.cells[c0u] += h * ((c0 + 1) as f64 - (xa + xb) * 0.5);
+            self.touch(c0u, c0u);
+        } else {
+            let dydx = h / (xb - xa);
+            let last = c1.min(wi - 1);
+            for c in c0..=last {
+                let cf = c as f64;
+                let c1f = (c + 1) as f64;
+                let p = if xa > cf { xa } else { cf };
+                let q = if xb < c1f { xb } else { c1f };
+                let left = if cf > xa { cf - xa } else { 0.0 };
+                self.cells[c as usize] += dydx * ((q - p) * (c1f - (p + q) * 0.5) + left);
+            }
+            self.touch(c0u, last as usize);
+        }
+        if c1 + 1 < wi {
+            let d = (c1 + 1) as usize;
+            self.deltas[d] += h;
+            self.touch(d, d);
+        }
+    }
+
+    #[inline]
+    fn touch(&mut self, lo: usize, hi: usize) {
+        if self.touched {
+            self.kmin = self.kmin.min(lo);
+            self.kmax = self.kmax.max(hi);
+        } else {
+            self.kmin = lo;
+            self.kmax = hi;
+            self.touched = true;
+        }
+    }
+
+    fn emit_row<S: SpanSink, K: Kernels + ?Sized>(
+        &mut self,
+        sink: &mut S,
+        k: &K,
+        y: i64,
+        width: usize,
+    ) {
+        if !self.touched {
+            return;
+        }
+        let (lo, hi) = (self.kmin, self.kmax + 1);
+        let run = k.prefix_row(
+            &self.cells[lo..hi],
+            &self.deltas[lo..hi],
+            &mut self.cov[lo..hi],
+        );
+        sink.row(y, lo as i64, &self.cov[lo..hi]);
+        if run > COVERAGE_EPS && hi < width {
+            // up to a leaving edge on the right border
+            sink.span(y, hi as i64, width as i64, run);
+        }
+        self.cells[lo..hi].fill(0.0);
+        self.deltas[lo..hi].fill(0.0);
+        self.touched = false;
+    }
+
+    // --- aliased: winding at pixel centers ---
+
+    fn fill_sampled<S: SpanSink>(&mut self, sink: &mut S, evenodd: bool) {
+        let width = sink.width();
+        let n = self.edges.len();
+        let y_max = self
+            .edges
+            .iter()
+            .map(|e| e.y1)
+            .fold(f64::NEG_INFINITY, f64::max);
+        let y_end = sink.y_hi().min(ceil_i(y_max));
+        let mut j = sink.y_lo().max(floor_i(self.edges[0].y0));
+        let mut i = 0;
+        self.active.clear();
+        while j < y_end {
+            let yc = j as f64 + 0.5;
+            while i < n && self.edges[i].y0 <= yc {
+                self.active.push(self.edges[i]);
+                i += 1;
+            }
+            self.active.retain(|e| e.y1 > yc);
+            if self.active.is_empty() {
+                if i >= n {
+                    break;
+                }
+                j = (j + 1).max(floor_i(self.edges[i].y0));
+                continue;
+            }
+            self.sampled.clear();
+            self.sampled
+                .extend(self.active.iter().map(|e| (e.x_at(yc), e.dir)));
+            self.sampled
+                .sort_by(|p, q| cmp(p.0, q.0).then_with(|| p.1.cmp(&q.1)));
+            let mut winding = 0i64;
+            let mut start = 0.0f64;
+            for &(x, d) in &self.sampled {
+                let was = if evenodd {
+                    winding & 1 == 1
+                } else {
+                    winding != 0
+                };
+                winding += d;
+                let now = if evenodd {
+                    winding & 1 == 1
+                } else {
+                    winding != 0
+                };
+                if now && !was {
+                    start = x;
+                } else if was && !now {
+                    let p0 = 0i64.max(ceil_i(start - 0.5));
+                    let p1 = width.min(ceil_i(x - 0.5));
+                    if p1 > p0 {
+                        sink.span(j, p0, p1, 1.0);
+                    }
+                }
+            }
+            j += 1;
+        }
+    }
+}
+
+/// +1 if the region starts at an edge, -1 if it ends there, 0 if neither.
+#[inline]
+fn role_of(winding_left: i64, d: i64, evenodd: bool) -> i64 {
+    if evenodd {
+        return if winding_left & 1 == 1 { -1 } else { 1 };
+    }
+    if winding_left == 0 {
+        return 1;
+    }
+    if winding_left + d == 0 { -1 } else { 0 }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn add_edge(
+    out: &mut Vec<Edge>,
+    xa: f64,
+    ya: f64,
+    xb: f64,
+    yb: f64,
+    width: f64,
+    y_lo: f64,
+    y_hi: f64,
+) {
+    let (xa, ya, xb, yb, dir) = if ya > yb {
+        (xb, yb, xa, ya, -1)
+    } else {
+        (xa, ya, xb, yb, 1)
+    };
+    if yb <= y_lo || ya >= y_hi {
+        return;
+    }
+    let dx = xb - xa;
+    let dy = yb - ya;
+    // Pieces are cut and classified on the whole segment before clipping
+    // to the rows, so a band of rows computes the floats of a full render.
+    let mut cuts = [ya, yb, 0.0, 0.0];
+    let mut nc = 2;
+    for bound in [0.0, width] {
+        if (xa - bound) * (xb - bound) < 0.0 {
+            let y = ya + dy * ((bound - xa) / dx);
+            if ya < y && y < yb {
+                cuts[nc] = y;
+                nc += 1;
+            }
+        }
+    }
+    let cuts = &mut cuts[..nc];
+    cuts.sort_by(|a, b| cmp(*a, *b));
+    for w in cuts.windows(2) {
+        let (p, q) = (w[0], w[1]);
+        let lo = if p >= y_lo { p } else { y_lo };
+        let hi = if q <= y_hi { q } else { y_hi };
+        if hi <= lo {
+            continue;
+        }
+        let xm = xa + dx * (((p + q) * 0.5 - ya) / dy);
+        let (exa, edx) = if xm <= 0.0 {
+            (0.0, 0.0)
+        } else if xm >= width {
+            (width, 0.0)
+        } else {
+            (xa, dx)
+        };
+        out.push(Edge {
+            y0: lo,
+            y1: hi,
+            xa: exa,
+            ya,
+            dx: edx,
+            dy,
+            x_max: width,
+            dir,
+        });
+    }
+}

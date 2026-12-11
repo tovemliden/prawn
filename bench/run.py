@@ -8,6 +8,13 @@ Stages, each timed on its own:
 - ``lower``:  document -> display list, for each backend's supported ops
 - ``raster``: display list -> pixels, for each available backend
 
+Every installed backend is measured (the native ``rust`` backend of the
+``prawn-rs`` distribution included, when it is installed; see
+``native/prawn-rs/README.md``), and the run ends with a table of raster
+speedups over the ``reference`` backend per scene and size (also in the
+results file, under ``speedups``). Where the reference was skipped as over
+budget, the speedup uses its estimate and is marked ``estimated``.
+
 Scenes are single batches on a 1024 x 1024 canvas: ``circles``, ``rects``,
 ``lines`` (stroked) and ``texts`` (short numeric labels). Sizes run from
 small to large; a measurement whose time, extrapolated linearly from the
@@ -191,6 +198,52 @@ def bench_scene(
         )
 
 
+def _seconds(record: dict[str, object], key: str) -> float | None:
+    value = record.get(key)
+    return float(value) if isinstance(value, int | float) else None
+
+
+def speedups(results: list[dict[str, object]]) -> list[dict[str, object]]:
+    """Raster speedup of every backend over ``reference``, per scene and size."""
+    ref: dict[tuple[object, object], tuple[float, bool]] = {}
+    for r in results:
+        if r["stage"] == "raster" and r["backend"] == "reference":
+            measured = _seconds(r, "seconds")
+            estimate = _seconds(r, "estimate_s")
+            if measured is not None:
+                ref[(r["scene"], r["n"])] = (measured, False)
+            elif estimate is not None:
+                ref[(r["scene"], r["n"])] = (estimate, True)
+    out: list[dict[str, object]] = []
+    for r in results:
+        if r["stage"] != "raster" or r["backend"] == "reference":
+            continue
+        base = ref.get((r["scene"], r["n"]))
+        seconds = _seconds(r, "seconds")
+        if base is None or seconds is None or seconds <= 0.0:
+            continue
+        out.append(
+            {
+                "scene": r["scene"],
+                "n": r["n"],
+                "backend": r["backend"],
+                "speedup": round(base[0] / seconds, 1),
+                "estimated": base[1],
+            }
+        )
+    return out
+
+
+def print_speedups(table: object) -> None:
+    if not isinstance(table, list) or not table:
+        return
+    print("\nraster speedup over reference (~: reference time estimated)")
+    print(f"{'scene':<8} {'backend':<12} {'n':>9} {'speedup':>9}")
+    for row in table:
+        mark = "~" if row["estimated"] else " "
+        print(f"{row['scene']:<8} {row['backend']:<12} {row['n']:>9} {mark}{row['speedup']:>7}x")
+
+
 def run(args: argparse.Namespace) -> dict[str, object]:
     backend_names = args.backends or pw.backends.available()
     backends = {name: pw.backends.get(name) for name in backend_names}
@@ -213,6 +266,7 @@ def run(args: argparse.Namespace) -> dict[str, object]:
         "budget_s": args.budget,
         "backends": list(backends),
         "results": runner.results,
+        "speedups": speedups(runner.results),
     }
 
 
@@ -252,6 +306,7 @@ def main(argv: list[str] | None = None) -> None:
     build_kind = "free-threaded" if not sys._is_gil_enabled() else "GIL"
     print(f"prawn {pw.__version__}, Python {sys.version.split()[0]} ({build_kind})")
     report = run(args)
+    print_speedups(report["speedups"])
     RESULTS.mkdir(exist_ok=True)
     out = RESULTS / f"{args.name}.json"
     out.write_text(json.dumps(report, indent=1) + "\n", encoding="utf-8")

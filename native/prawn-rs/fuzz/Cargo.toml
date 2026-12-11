@@ -1,0 +1,32 @@
+[package]
+name = "prawn-rs-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+
+[dependencies.prawn-rs]
+path = ".."
+
+# Not part of the prawn-rs package (cargo-fuzz needs its own workspace).
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "display_list"
+path = "fuzz_targets/display_list.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sections"
+path = "fuzz_targets/sections.rs"
+test = false
+doc = false
+bench = false

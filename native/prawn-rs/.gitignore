@@ -1,0 +1,7 @@
+# Build artifacts: cargo, maturin (the extension modules an editable install
+# puts next to the Python sources) and wheels.
+/target/
+*.so
+*.pyd
+*.dylib
+*.whl
