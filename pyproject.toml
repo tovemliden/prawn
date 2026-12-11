@@ -32,6 +32,7 @@ build-backend = "uv_build"
 minversion = "9.2"
 testpaths = ["tests"]
 addopts = ["-ra", "--import-mode=importlib"]
+pythonpath = ["tests"]
 strict = true
 filterwarnings = ["error"]
 
