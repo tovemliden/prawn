@@ -98,29 +98,29 @@ c.rect(10, 10, 200, 100, fill="#3a7", stroke=pw.Stroke("black", width=2))
 c.circle(400, 300, 50, fill=pw.Color(1.0, 0.2, 0.2, 0.8))
 c.line(0, 0, 800, 600, stroke=pw.Stroke("blue", width=1.5, cap="round"))
 c.polygon([(10, 10), (60, 10), (35, 50)], fill="gold", fill_rule="evenodd")
-c.path(pw.Path().move_to(0, 0).cubic_to(50, 0, 50, 100, 100, 100).close(),
-       fill="none", stroke="black")
+c.path(
+    pw.Path().move_to(0, 0).cubic_to(50, 0, 50, 100, 100, 100).close(), fill="none", stroke="black"
+)
 
 # Batched primitives: the fast path. Takes sequences or buffer-protocol
 # arrays (array.array, memoryview, NumPy arrays) without depending on NumPy.
-c.circles(cx=xs, cy=ys, r=3.0, fill="steelblue")        # scalar broadcasts
-c.circles(cx=xs, cy=ys, r=rs, fill=colors_rgba_u8)       # per-item columns
+c.circles(cx=xs, cy=ys, r=3.0, fill="steelblue")  # scalar broadcasts
+c.circles(cx=xs, cy=ys, r=rs, fill=colors_rgba_u8)  # per-item columns
 c.lines(x1=a, y1=b, x2=c_, y2=d, stroke=pw.Stroke("k", width=0.5))
 c.rects(x=xs, y=ys, w=ws, h=hs, fill=fills)
 
 # Groups: transform and opacity
-with c.group(transform=pw.Affine.translate(100, 0) @ pw.Affine.rotate(30),
-             opacity=0.5):
+with c.group(transform=pw.Affine.translate(100, 0) @ pw.Affine.rotate(30), opacity=0.5):
     c.circle(0, 0, 10, fill="red")
 
-doc: pw.Document = c.document     # immutable, validated model
-svg: str = c.to_svg()             # serialization
+doc: pw.Document = c.document  # immutable, validated model
+svg: str = c.to_svg()  # serialization
 img: pw.Image = c.render(backend="auto", antialias=True)
-img.save_png("out.png")           # stdlib-only PNG encoder (zlib + struct)
+img.save_png("out.png")  # stdlib-only PNG encoder (zlib + struct)
 
-doc2 = pw.svg.parse(svg, strict=True)   # parse + validate untrusted input
+doc2 = pw.svg.parse(svg, strict=True)  # parse + validate untrusted input
 pw.render(doc2, backend="reference")
-pw.backends.available()           # ['reference', 'rust', 'rust-avx512', ...]
+pw.backends.available()  # ['reference', 'rust', 'rust-avx512', ...]
 ```
 
 ### API principles
@@ -251,10 +251,11 @@ Text is part of v1, so its API is designed before the freeze.
 **API sketch**
 
 ```python
-font = pw.Font.default()                  # bundled font
-font = pw.Font.load("MyFont.otf")         # user font, parsed and validated
-c.text(100, 50, "Δt = 3.2 ms", font=font, size=14, fill="black",
-       anchor="middle", baseline="alphabetic")
+font = pw.Font.default()  # bundled font
+font = pw.Font.load("MyFont.otf")  # user font, parsed and validated
+c.text(
+    100, 50, "Δt = 3.2 ms", font=font, size=14, fill="black", anchor="middle", baseline="alphabetic"
+)
 c.texts(x=xs, y=ys, text=labels, size=10)  # batched labels for plots
 m = font.measure("Δt = 3.2 ms", size=14)  # width, ascent, descent, bbox
 ```
@@ -355,9 +356,10 @@ PPM with the stdlib only.
 
 ```python
 class Backend(Protocol):
-    name: str                          # "reference", "rust-avx512", …
+    name: str  # "reference", "rust-avx512", …
     supported_ops: frozenset[str]
-    def available(self) -> bool: ...   # runtime CPU/GPU feature detection
+
+    def available(self) -> bool: ...  # runtime CPU/GPU feature detection
     def render(self, dl: DisplayList, target: Image) -> None: ...
 ```
 
@@ -389,6 +391,7 @@ matrix.
 ```
 prawn/
 ├── pyproject.toml              # core package, no runtime deps
+├── uv.lock                     # locked dev environment
 ├── src/prawn/
 │   ├── __init__.py             # public API (explicit __all__)
 │   ├── errors.py
@@ -401,7 +404,7 @@ prawn/
 │   └── backends/reference/     # pure Python rasterizer
 ├── tests/
 │   ├── unit/                   # per-module tests
-│   ├── api/                    # public API snapshot test
+│   ├── api/                    # public API snapshot test + public_api.txt
 │   ├── conformance/            # backend-parametrized image tests
 │   │   ├── corpus/*.svg        # input scenes
 │   │   └── golden/*.png        # reference renders (reviewed in PRs)
@@ -514,7 +517,7 @@ versioning: removals and breaking changes only in a major version.
 
 | Milestone | Scope | Exit criteria |
 |---|---|---|
-| **M0** Scaffold | pyproject, layout, CI, lint, API manifest test, this doc | CI green on an empty package |
+| **M0** Scaffold ✅ | pyproject (uv), layout, CI, ruff, ty, API manifest test, secret scan, this doc | CI green on an empty package |
 | **M1** Model | colors, geometry, nodes, batches, validation, limits, errors | Accept/reject tables pass |
 | **M2** SVG I/O | writer, hardened reader, strict/lenient modes | Round-trip property passes; hostile-input suite passes |
 | **M3** Lowering | resolve, flatten, stroke, dash, display list | Geometry property tests pass |

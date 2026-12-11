@@ -1,0 +1,56 @@
+[project]
+name = "prawn"
+version = "0.0.1"
+description = "High-speed 2D drawing of geometric primitives, with an SVG model and pluggable rasterizers."
+readme = "README.md"
+requires-python = ">=3.14"
+# The core package has no runtime dependencies, by design. Keep it that way.
+dependencies = []
+classifiers = [
+    "Development Status :: 1 - Planning",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: Free Threading :: 2 - Beta",
+    "Topic :: Multimedia :: Graphics",
+    "Typing :: Typed",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2",
+    "hypothesis>=6.170",
+    "ruff>=0.17",
+    "ty>=1.4",
+]
+
+[build-system]
+requires = ["uv_build>=0.11,<0.12"]
+build-backend = "uv_build"
+
+[tool.pytest]
+minversion = "9.2"
+testpaths = ["tests"]
+addopts = ["-ra", "--import-mode=importlib"]
+strict = true
+filterwarnings = ["error"]
+
+[tool.ruff]
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = [
+    "E", "W", "F",   # pycodestyle, pyflakes
+    "I",             # import sorting
+    "UP",            # pyupgrade
+    "B",             # bugbear
+    "SIM",           # simplify
+    "RUF",           # ruff-specific
+    "PT",            # pytest style
+    "S",             # bandit security checks
+    "PERF",          # performance anti-patterns
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101"]  # assert is how pytest works
