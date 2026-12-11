@@ -1,0 +1,43 @@
+# --- Secrets: never commit ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+id_rsa*
+id_ed25519*
+.pypirc
+credentials*.json
+secrets.*
+*.secret
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.hypothesis/
+.coverage
+htmlcov/
+
+# --- Rust (native backends) ---
+target/
+
+# --- Test output ---
+tests/conformance/_artifacts/
+
+# --- Editors / OS ---
+.idea/
+.vscode/
+*.swp
+.DS_Store
