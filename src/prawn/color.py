@@ -125,6 +125,8 @@ class Color:
         return text if self.a == 255 else f"{text}{self.a:02x}"
 
     def to_floats(self) -> tuple[float, float, float, float]:
+        """(r, g, b, a) as floats in [0, 1] (straight, not premultiplied)."""
+        """(r, g, b, a) as floats in [0, 1] (straight, not premultiplied)."""
         return (self.r / 255.0, self.g / 255.0, self.b / 255.0, self.a / 255.0)
 
     def __str__(self) -> str:

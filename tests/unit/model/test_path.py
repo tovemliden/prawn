@@ -193,3 +193,11 @@ def test_coords_view_does_not_expose_the_shared_buffer() -> None:
     p = Path().move_to(0, 0).line_to(1, 1)
     obj = p.coords.obj
     assert isinstance(obj, bytes)
+
+
+def test_arc_to_flags_accept_bools_and_numbers() -> None:
+    # True/False, 0/1 and 0.0/1.0 all mean the same flags.
+    p = Path().move_to(0, 0).arc_to(5, 5, 0, 1, 0, 10, 0).arc_to(5, 5, 0, True, False, 20, 0)
+    p = p.arc_to(5, 5, 0, 1.0, 0.0, 30, 0)
+    assert p.segments[1].args[3:5] == p.segments[2].args[3:5] == p.segments[3].args[3:5]
+    assert p.segments[1].args[3:5] == (1.0, 0.0)

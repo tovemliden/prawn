@@ -21,7 +21,7 @@ from prawn.errors import (
     UnsupportedFeatureError,
     ValidationError,
 )
-from prawn.font import Font
+from prawn.font import Font, FontError
 from prawn.geometry import Affine, BBox, Point
 from prawn.limits import Limits
 from prawn.model import (
@@ -72,6 +72,7 @@ __all__ = [
     "Ellipse",
     "FillRule",
     "Font",
+    "FontError",
     "Group",
     "Image",
     "ImageDecodeError",

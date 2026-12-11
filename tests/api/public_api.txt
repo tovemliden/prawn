@@ -29,23 +29,23 @@ class prawn.BBox()
     attribute y1: member_descriptor
 class prawn.BackendUnavailableError(PrawnError, RuntimeError)
 class prawn.Canvas()
-    def __init__(self, width: 'float', height: 'float', background: 'Color | str | None' = None, *, view_box: 'BBox | None' = None, limits: 'Limits | None' = None) -> 'None'
+    def __init__(self, width: 'float', height: 'float', *, background: 'Color | str | None' = None, view_box: 'BBox | None' = None, limits: 'Limits | None' = None) -> 'None'
     def circle(self, cx: 'float', cy: 'float', r: 'float', *, fill: 'PaintLike' = INHERIT, stroke: 'StrokeLike' = INHERIT, stroke_width: 'float | None' = None, opacity: 'float' = 1.0, fill_rule: 'FillRule | str | Inherit' = INHERIT, fill_opacity: 'float | Inherit' = INHERIT, stroke_opacity: 'float | Inherit' = INHERIT) -> 'Circle'
     def circles(self, cx: 'ColumnInput', cy: 'ColumnInput', r: 'ColumnInput', *, fill: 'BatchPaint' = INHERIT, stroke: 'BatchPaint' = INHERIT, stroke_width: 'float | None' = None, opacity: 'float' = 1.0, fill_opacity: 'float | Inherit' = INHERIT, stroke_opacity: 'float | Inherit' = INHERIT) -> 'CircleBatch'
     property document
     def ellipse(self, cx: 'float', cy: 'float', rx: 'float', ry: 'float', *, fill: 'PaintLike' = INHERIT, stroke: 'StrokeLike' = INHERIT, stroke_width: 'float | None' = None, opacity: 'float' = 1.0, fill_rule: 'FillRule | str | Inherit' = INHERIT, fill_opacity: 'float | Inherit' = INHERIT, stroke_opacity: 'float | Inherit' = INHERIT) -> 'Ellipse'
-    def group(self, transform: 'Affine | None' = None, opacity: 'float' = 1.0, *, fill: 'PaintLike' = INHERIT, stroke: 'StrokeLike' = INHERIT, stroke_width: 'float | None' = None, fill_rule: 'FillRule | str | Inherit' = INHERIT, fill_opacity: 'float | Inherit' = INHERIT, stroke_opacity: 'float | Inherit' = INHERIT) -> 'Generator[None]'
+    def group(self, transform: 'Affine | None' = None, *, opacity: 'float' = 1.0, fill: 'PaintLike' = INHERIT, stroke: 'StrokeLike' = INHERIT, stroke_width: 'float | None' = None, fill_rule: 'FillRule | str | Inherit' = INHERIT, fill_opacity: 'float | Inherit' = INHERIT, stroke_opacity: 'float | Inherit' = INHERIT) -> 'Generator[None]'
     def line(self, x1: 'float', y1: 'float', x2: 'float', y2: 'float', *, fill: 'PaintLike' = INHERIT, stroke: 'StrokeLike' = INHERIT, stroke_width: 'float | None' = None, opacity: 'float' = 1.0, fill_rule: 'FillRule | str | Inherit' = INHERIT, fill_opacity: 'float | Inherit' = INHERIT, stroke_opacity: 'float | Inherit' = INHERIT) -> 'Line'
     def lines(self, x1: 'ColumnInput', y1: 'ColumnInput', x2: 'ColumnInput', y2: 'ColumnInput', *, stroke: 'BatchPaint' = INHERIT, stroke_width: 'float | None' = None, opacity: 'float' = 1.0, stroke_opacity: 'float | Inherit' = INHERIT) -> 'LineBatch'
     def path(self, path: 'Path', *, fill: 'PaintLike' = INHERIT, stroke: 'StrokeLike' = INHERIT, stroke_width: 'float | None' = None, opacity: 'float' = 1.0, fill_rule: 'FillRule | str | Inherit' = INHERIT, fill_opacity: 'float | Inherit' = INHERIT, stroke_opacity: 'float | Inherit' = INHERIT) -> 'PathShape'
     def polygon(self, points: 'PointsInput', *, fill: 'PaintLike' = INHERIT, stroke: 'StrokeLike' = INHERIT, stroke_width: 'float | None' = None, opacity: 'float' = 1.0, fill_rule: 'FillRule | str | Inherit' = INHERIT, fill_opacity: 'float | Inherit' = INHERIT, stroke_opacity: 'float | Inherit' = INHERIT) -> 'Polygon'
     def polyline(self, points: 'PointsInput', *, fill: 'PaintLike' = INHERIT, stroke: 'StrokeLike' = INHERIT, stroke_width: 'float | None' = None, opacity: 'float' = 1.0, fill_rule: 'FillRule | str | Inherit' = INHERIT, fill_opacity: 'float | Inherit' = INHERIT, stroke_opacity: 'float | Inherit' = INHERIT) -> 'Polyline'
     def polylines(self, x: 'ColumnInput', y: 'ColumnInput', counts: 'Sequence[int] | Any', *, fill: 'BatchPaint' = INHERIT, stroke: 'BatchPaint' = INHERIT, stroke_width: 'float | None' = None, opacity: 'float' = 1.0, fill_opacity: 'float | Inherit' = INHERIT, stroke_opacity: 'float | Inherit' = INHERIT) -> 'PolylineBatch'
-    def rect(self, x: 'float', y: 'float', w: 'float', h: 'float', *, rx: 'float' = 0.0, ry: 'float | None' = None, fill: 'PaintLike' = INHERIT, stroke: 'StrokeLike' = INHERIT, stroke_width: 'float | None' = None, opacity: 'float' = 1.0, fill_rule: 'FillRule | str | Inherit' = INHERIT, fill_opacity: 'float | Inherit' = INHERIT, stroke_opacity: 'float | Inherit' = INHERIT) -> 'Rect'
+    def rect(self, x: 'float', y: 'float', w: 'float', h: 'float', *, rx: 'float | None' = None, ry: 'float | None' = None, fill: 'PaintLike' = INHERIT, stroke: 'StrokeLike' = INHERIT, stroke_width: 'float | None' = None, opacity: 'float' = 1.0, fill_rule: 'FillRule | str | Inherit' = INHERIT, fill_opacity: 'float | Inherit' = INHERIT, stroke_opacity: 'float | Inherit' = INHERIT) -> 'Rect'
     def rects(self, x: 'ColumnInput', y: 'ColumnInput', w: 'ColumnInput', h: 'ColumnInput', *, fill: 'BatchPaint' = INHERIT, stroke: 'BatchPaint' = INHERIT, stroke_width: 'float | None' = None, opacity: 'float' = 1.0, fill_opacity: 'float | Inherit' = INHERIT, stroke_opacity: 'float | Inherit' = INHERIT) -> 'RectBatch'
     def render(self, *, backend: 'str | Backend' = 'auto', antialias: 'bool' = True, tolerance: 'float' = 0.1) -> 'Image'
-    def text(self, x: 'float', y: 'float', content: 'str', *, font_family: 'str' = 'sans-serif', size: 'float' = 16.0, anchor: 'TextAnchor | str' = <TextAnchor.START: 'start'>, baseline: 'TextBaseline | str' = <TextBaseline.ALPHABETIC: 'alphabetic'>, fill: 'PaintLike' = INHERIT, stroke: 'StrokeLike' = INHERIT, stroke_width: 'float | None' = None, opacity: 'float' = 1.0, fill_opacity: 'float | Inherit' = INHERIT, stroke_opacity: 'float | Inherit' = INHERIT) -> 'Text'
-    def texts(self, x: 'ColumnInput', y: 'ColumnInput', text: 'Sequence[str]', *, font_family: 'str' = 'sans-serif', size: 'ColumnInput' = 16.0, anchor: 'TextAnchor | str' = <TextAnchor.START: 'start'>, baseline: 'TextBaseline | str' = <TextBaseline.ALPHABETIC: 'alphabetic'>, fill: 'BatchPaint' = INHERIT, stroke: 'BatchPaint' = INHERIT, stroke_width: 'float | None' = None, opacity: 'float' = 1.0, fill_opacity: 'float | Inherit' = INHERIT, stroke_opacity: 'float | Inherit' = INHERIT) -> 'TextBatch'
+    def text(self, x: 'float', y: 'float', content: 'str', *, font: 'str | Font' = 'sans-serif', size: 'float' = 16.0, anchor: 'TextAnchor | str' = <TextAnchor.START: 'start'>, baseline: 'TextBaseline | str' = <TextBaseline.ALPHABETIC: 'alphabetic'>, fill: 'PaintLike' = INHERIT, stroke: 'StrokeLike' = INHERIT, stroke_width: 'float | None' = None, opacity: 'float' = 1.0, fill_opacity: 'float | Inherit' = INHERIT, stroke_opacity: 'float | Inherit' = INHERIT) -> 'Text'
+    def texts(self, x: 'ColumnInput', y: 'ColumnInput', texts: 'Sequence[str]', *, font: 'str | Font' = 'sans-serif', size: 'ColumnInput' = 16.0, anchor: 'TextAnchor | str' = <TextAnchor.START: 'start'>, baseline: 'TextBaseline | str' = <TextBaseline.ALPHABETIC: 'alphabetic'>, fill: 'BatchPaint' = INHERIT, stroke: 'BatchPaint' = INHERIT, stroke_width: 'float | None' = None, opacity: 'float' = 1.0, fill_opacity: 'float | Inherit' = INHERIT, stroke_opacity: 'float | Inherit' = INHERIT) -> 'TextBatch'
     def to_svg(self, *, text: "Literal['text', 'outlines']" = 'text') -> 'str'
 class prawn.Circle()
     def __init__(self, cx: 'float', cy: 'float', r: 'float', *, style: 'Style' = Style(fill=INHERIT, stroke=INHERIT, fill_rule=INHERIT, opacity=1.0, fill_opacity=INHERIT, stroke_opacity=INHERIT)) -> 'None'
@@ -89,7 +89,6 @@ class prawn.FillRule(StrEnum)
     NONZERO = 'nonzero'
     EVENODD = 'evenodd'
 class prawn.Font()
-    def __init__(self) -> 'None'
     def advance(self, glyph_id: 'int') -> 'int'
     property ascender
     property cap_height
@@ -108,6 +107,7 @@ class prawn.Font()
     def text_path(self, text: 'str', size: 'float', x: 'float' = 0.0, y: 'float' = 0.0, *, anchor: 'TextAnchor | str' = <TextAnchor.START: 'start'>, baseline: 'TextBaseline | str' = <TextBaseline.ALPHABETIC: 'alphabetic'>, kerning: 'bool' = True, ligatures: 'bool' = True) -> 'Path'
     property units_per_em
     property x_height
+class prawn.FontError(PrawnError, ValueError)
 class prawn.Group()
     def __init__(self, children: 'Iterable[Node]' = (), *, transform: 'Affine' = Affine(a=1.0, b=0.0, c=0.0, d=1.0, e=0.0, f=0.0), style: 'Style' = Style(fill=INHERIT, stroke=INHERIT, fill_rule=INHERIT, opacity=1.0, fill_opacity=INHERIT, stroke_opacity=INHERIT)) -> 'None'
     attribute children: member_descriptor
@@ -216,7 +216,7 @@ class prawn.PolylineBatch()
     attribute y: member_descriptor
 class prawn.PrawnError(Exception)
 class prawn.Rect()
-    def __init__(self, x: 'float', y: 'float', w: 'float', h: 'float', *, rx: 'float' = 0.0, ry: 'float' = 0.0, style: 'Style' = Style(fill=INHERIT, stroke=INHERIT, fill_rule=INHERIT, opacity=1.0, fill_opacity=INHERIT, stroke_opacity=INHERIT)) -> 'None'
+    def __init__(self, x: 'float', y: 'float', w: 'float', h: 'float', *, rx: 'float | None' = None, ry: 'float | None' = None, style: 'Style' = Style(fill=INHERIT, stroke=INHERIT, fill_rule=INHERIT, opacity=1.0, fill_opacity=INHERIT, stroke_opacity=INHERIT)) -> 'None'
     attribute h: member_descriptor
     attribute rx: member_descriptor
     attribute ry: member_descriptor
@@ -312,7 +312,6 @@ class prawn.backends.ReferenceBackend()
 def prawn.backends.available() -> 'list[str]'
 def prawn.backends.get(backend: 'str | Backend' = 'auto') -> 'Backend'
 class prawn.font.Font()
-    def __init__(self) -> 'None'
     def advance(self, glyph_id: 'int') -> 'int'
     property ascender
     property cap_height

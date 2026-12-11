@@ -48,10 +48,12 @@ class BBox:
 
     @property
     def width(self) -> float:
+        """x1 - x0."""
         return self.x1 - self.x0
 
     @property
     def height(self) -> float:
+        """y1 - y0."""
         return self.y1 - self.y0
 
     @classmethod
@@ -67,6 +69,7 @@ class BBox:
         return cls(min(xs), min(ys), max(xs), max(ys))
 
     def union(self, other: BBox) -> BBox:
+        """The smallest box containing both boxes."""
         return BBox(
             min(self.x0, other.x0),
             min(self.y0, other.y0),
@@ -127,14 +130,17 @@ class Affine:
 
     @classmethod
     def identity(cls) -> Self:
+        """The transform that changes nothing."""
         return cls()
 
     @classmethod
     def translate(cls, tx: float, ty: float = 0.0) -> Self:
+        """Translation by (tx, ty)."""
         return cls(1.0, 0.0, 0.0, 1.0, tx, ty)
 
     @classmethod
     def scale(cls, sx: float, sy: float | None = None) -> Self:
+        """Scaling by sx horizontally and sy (default: sx) vertically, about the origin."""
         return cls(sx, 0.0, 0.0, sx if sy is None else sy, 0.0, 0.0)
 
     @classmethod
@@ -150,11 +156,13 @@ class Affine:
 
     @classmethod
     def skew_x(cls, degrees: float) -> Self:
+        """SVG ``skewX``: x += tan(degrees) * y."""
         with validating("Affine.skew_x"):
             return cls(1.0, 0.0, _tan(degrees), 1.0, 0.0, 0.0)
 
     @classmethod
     def skew_y(cls, degrees: float) -> Self:
+        """SVG ``skewY``: y += tan(degrees) * x."""
         with validating("Affine.skew_y"):
             return cls(1.0, _tan(degrees), 0.0, 1.0, 0.0, 0.0)
 
@@ -178,17 +186,21 @@ class Affine:
         return Point(self.a * x + self.c * y + self.e, self.b * x + self.d * y + self.f)
 
     def apply_point(self, p: Point) -> Point:
+        """Transform the point ``p``."""
         return self.apply(p.x, p.y)
 
     @property
     def determinant(self) -> float:
+        """a d - b c: the factor by which the transform scales areas (negative if it mirrors)."""
         return self.a * self.d - self.b * self.c
 
     @property
     def is_identity(self) -> bool:
+        """Whether this is exactly the identity."""
         return (self.a, self.b, self.c, self.d, self.e, self.f) == (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
 
     def inverse(self) -> Affine:
+        """The inverse transform. Raises ``ValidationError`` if it is singular or overflows."""
         det = self.determinant
         if det == 0.0 or not math.isfinite(1.0 / det):
             raise ValidationError(f"matrix is not invertible (determinant {det!r})", "Affine")

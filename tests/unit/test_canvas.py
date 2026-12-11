@@ -45,7 +45,7 @@ def test_design_sketch() -> None:
     c.rects(x=xs, y=ys, w=1, h=2, fill=["red"] * 100)
     c.polylines(x=[0, 1, 2], y=[0, 1, 0], counts=[3], stroke="black")
     c.text(100, 50, "Δt = 3.2 ms", size=14, fill="black", anchor="middle", baseline="alphabetic")
-    c.texts(x=[1, 2], y=[3, 4], text=["a", "b"], size=10)
+    c.texts(x=[1, 2], y=[3, 4], texts=["a", "b"], size=10)
     with c.group(transform=pw.Affine.translate(100, 0) @ pw.Affine.rotate(30), opacity=0.5):
         c.circle(0, 0, 10, fill="red")
     doc = c.document
@@ -66,9 +66,30 @@ def test_single_primitives_map_to_nodes() -> None:
     assert c.circle(1, 2, 3) == Circle(1, 2, 3)
     p = Path().move_to(0, 0)
     assert c.path(p, stroke="black") == PathShape(p, style=Style(stroke="black"))
-    t = c.text(1, 2, "hi", font_family="serif")
+    t = c.text(1, 2, "hi", font="serif")
     assert t == Text(1, 2, "hi", font_family="serif")
     assert c.document.children == (r, Circle(1, 2, 3), PathShape(p, style=Style(stroke="black")), t)
+
+
+def test_options_are_keyword_only() -> None:
+    with pytest.raises(TypeError):
+        Canvas(10, 10, "white")  # type: ignore
+    c = Canvas(10, 10, background="white")
+    with pytest.raises(TypeError):
+        c.group(None, 0.5)  # type: ignore
+    with pytest.raises(TypeError):
+        c.circle(0, 0, 1, "red")  # type: ignore
+    assert c.document.children == ()
+
+
+def test_batch_argument_names_match_the_model() -> None:
+    # Canvas batch arguments are named after the batch node's fields.
+    c = Canvas(10, 10)
+    b = c.texts(x=[1], y=[2], texts=["a"], font="serif", size=3)
+    assert b == pw.TextBatch(x=[1], y=[2], texts=["a"], font_family="serif", size=3)
+    assert c.polylines(x=[0, 1], y=[0, 1], counts=[2]) == pw.PolylineBatch(
+        x=[0, 1], y=[0, 1], counts=[2]
+    )
 
 
 def test_style_keywords() -> None:

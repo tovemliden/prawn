@@ -74,7 +74,7 @@ def test_background_without_view_box_covers_the_canvas() -> None:
 def test_shapes() -> None:
     d = doc(
         Rect(1, 2, 3, 4),
-        Rect(1, 2, 3, 4, rx=0.5),
+        Rect(1, 2, 3, 4, rx=0.5),  # ry defaults to rx, as in SVG
         Circle(1.25, -2, 3),
         Ellipse(1, 2, 3, 4),
         Line(0, 0, 1e20, 1e-7),
@@ -84,7 +84,7 @@ def test_shapes() -> None:
     )
     assert body(d) == [
         '  <rect x="1" y="2" width="3" height="4"/>',
-        '  <rect x="1" y="2" width="3" height="4" rx="0.5" ry="0"/>',
+        '  <rect x="1" y="2" width="3" height="4" rx="0.5" ry="0.5"/>',
         '  <circle cx="1.25" cy="-2" r="3"/>',
         '  <ellipse cx="1" cy="2" rx="3" ry="4"/>',
         '  <line x1="0" y1="0" x2="1e+20" y2="1e-07"/>',

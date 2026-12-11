@@ -49,7 +49,11 @@ def _style(obj: object, style: object) -> None:
 
 @dataclass(frozen=True, slots=True, init=False)
 class Rect:
-    """``<rect>``: corner (x, y), size (w, h) >= 0, corner radii rx, ry >= 0."""
+    """``<rect>``: corner (x, y), size (w, h) >= 0, corner radii rx, ry >= 0.
+
+    As in SVG, a radius that is not given equals the other one (both
+    default to 0): ``Rect(0, 0, 10, 10, rx=3)`` has circular corners.
+    """
 
     x: float
     y: float
@@ -66,8 +70,8 @@ class Rect:
         w: float,
         h: float,
         *,
-        rx: float = 0.0,
-        ry: float = 0.0,
+        rx: float | None = None,
+        ry: float | None = None,
         style: Style = _DEFAULT_STYLE,
     ) -> None:
         with validating("Rect"):
@@ -75,8 +79,12 @@ class Rect:
             _set(self, "y", number(y, "y"))
             _set(self, "w", non_negative(w, "w"))
             _set(self, "h", non_negative(h, "h"))
-            _set(self, "rx", non_negative(rx, "rx"))
-            _set(self, "ry", non_negative(ry, "ry"))
+            rxv = 0.0 if rx is None else non_negative(rx, "rx")
+            ryv = rxv if ry is None else non_negative(ry, "ry")
+            if rx is None:
+                rxv = ryv
+            _set(self, "rx", rxv)
+            _set(self, "ry", ryv)
             _style(self, style)
 
 
@@ -288,6 +296,7 @@ class Group:
 
     @property
     def opacity(self) -> float:
+        """The group's opacity (``style.opacity``), applied to the group as a whole."""
         return self.style.opacity
 
 

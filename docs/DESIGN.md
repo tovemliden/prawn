@@ -84,14 +84,17 @@ bottleneck. So:
 
 ---
 
-## 3. Public API (sketch)
+## 3. Public API
 
-This is the API that gets frozen. Names are provisional until the 1.0 freeze.
+This is the API that gets frozen. Since 0.9 (milestone M5) it is a freeze
+candidate: the exact surface, every public name with its signature, is
+recorded in `tests/api/public_api.txt` (§9.5), and the sketch below uses
+only that API.
 
 ```python
 import prawn as pw
 
-c = pw.Canvas(800, 600, background="white")
+c = pw.Canvas(800, 600, background="white")  # background, view_box, limits: keyword-only
 
 # Single primitives: SVG semantics, keyword-only style arguments
 c.rect(10, 10, 200, 100, fill="#3a7", stroke=pw.Stroke("black", width=2))
@@ -99,8 +102,9 @@ c.circle(400, 300, 50, fill=pw.Color.from_floats(1.0, 0.2, 0.2, 0.8))
 c.line(0, 0, 800, 600, stroke=pw.Stroke("blue", width=1.5, cap="round"))
 c.polygon([(10, 10), (60, 10), (35, 50)], fill="gold", fill_rule="evenodd")
 c.path(
-    pw.Path().move_to(0, 0).cubic_to(50, 0, 50, 100, 100, 100).close(), fill="none", stroke="black"
+    pw.Path().move_to(0, 0).cubic_to(50, 0, 50, 100, 100, 100).close(), fill=None, stroke="black"
 )
+c.text(400, 40, "Δt = 3.2 ms", font="sans-serif", size=14, anchor="middle", fill="black")
 
 # Batched primitives: the fast path. Takes sequences or buffer-protocol
 # arrays (array.array, memoryview, NumPy arrays) without depending on NumPy.
@@ -108,20 +112,27 @@ c.circles(cx=xs, cy=ys, r=3.0, fill="steelblue")  # scalar broadcasts
 c.circles(cx=xs, cy=ys, r=rs, fill=colors_rgba_u8)  # per-item columns
 c.lines(x1=a, y1=b, x2=c_, y2=d, stroke=pw.Stroke("black", width=0.5))
 c.rects(x=xs, y=ys, w=ws, h=hs, fill=fills)
+c.polylines(x=vx, y=vy, counts=counts, stroke="black", fill=None)  # counts: vertices each
+c.texts(x=xs, y=ys, texts=labels, size=10)  # batched labels for plots
 
-# Groups: transform and opacity
+# Groups: transform, opacity and inherited style
 with c.group(transform=pw.Affine.translate(100, 0) @ pw.Affine.rotate(30), opacity=0.5):
     c.circle(0, 0, 10, fill="red")
 
 doc: pw.Document = c.document  # immutable, validated model
-svg: str = c.to_svg()  # serialization
-img: pw.Image = c.render(backend="auto", antialias=True)
+svg: str = c.to_svg()  # serialization; to_svg(text="outlines") writes text as paths
+img: pw.Image = c.render(backend="auto", antialias=True)  # tolerance=0.1 px
 img.save_png("out.png")  # stdlib-only PNG encoder (zlib + struct)
 arr = numpy.asarray(img)  # (height, width, 4) uint8 view, premultiplied, no copy
 
 doc2 = pw.svg.parse(svg, strict=True)  # parse + validate untrusted input
 pw.render(doc2, backend="reference")  # or a backend object, e.g. ReferenceBackend(threads=4)
-pw.backends.available()  # ['reference', 'rust', 'rust-avx512', ...]
+pw.backends.available()  # ['reference'], plus installed native backends
+
+# Fonts: the bundled Noto Sans or a user font, by family name or as a Font
+font = pw.Font.load("MyFont.otf")  # parsed and validated (untrusted input)
+c.text(10, 580, "Hello", font=font, size=24)  # registered under font.family if free
+m = pw.Font.default().measure("Δt = 3.2 ms", 14)  # width, ascent, descent, ink bbox
 ```
 
 ### API principles
@@ -132,20 +143,48 @@ pw.backends.available()  # ['reference', 'rust', 'rust-avx512', ...]
   10⁶ primitives, and it lets accelerated backends take the buffers without
   copying.
 - **Broadcasting.** Any batch attribute can be a scalar or a column of length
-  N. Mismatched lengths raise `ValueError` at the call site.
+  N. Mismatched lengths raise `ValidationError` (a `ValueError`) at the call
+  site.
 - **Keyword-only style.** `fill=`, `stroke=`, `stroke_width=`, `opacity=`,
-  `fill_rule=`, `fill_opacity=`, `stroke_opacity=`. Strings are parsed once
-  into typed values (`Color`, `Stroke`). `Color(r, g, b, a=255)` takes ints
-  in 0..255; floats in [0, 1] go through `Color.from_floats`, so the two are
-  never confused.
+  `fill_rule=`, `fill_opacity=`, `stroke_opacity=`, and the text options
+  `font=`, `size=`, `anchor=`, `baseline=`, are keyword-only on every
+  `Canvas` method (and `background=`, `view_box=`, `limits=` on `Canvas`
+  itself). Positional arguments are geometry only. Left out, a style
+  argument inherits from the enclosing group; `None` means no paint.
+  Strings are parsed once into typed values (`Color`, `Stroke`).
+  `Color(r, g, b, a=255)` takes ints in 0..255; floats in [0, 1] go through
+  `Color.from_floats`, so the two are never confused.
+- **Names follow the model.** Canvas arguments are named after the fields
+  of the node they build (`Canvas.circles(cx, cy, r)` builds
+  `CircleBatch(cx=, cy=, r=)`, `Canvas.texts(x, y, texts)` builds
+  `TextBatch(texts=)`), and the model follows SVG. The one exception is
+  `font=`, which takes more than the node's `font_family` string.
+- **Fonts by name or object.** `font=` is a family name (or CSS-style
+  list), resolved through the `prawn.font` registry when text is rendered
+  or written as outlines, or a `prawn.Font`. The node stores
+  `font.family`; the canvas registers the font under that name if the name
+  is free, and accepts it if the name already resolves to the same font
+  (the same object, or a font parsed from the same bytes). It never
+  replaces a different registered font, which would change how other
+  documents render: that raises `ValidationError`, and the remedy is
+  `prawn.font.register(font, "Own Name")` with `font="Own Name"`. The
+  registry is per process, so a document sent to another process needs its
+  fonts registered there too. `Font` has no public constructor: fonts come
+  from `Font.default()` and `Font.load(...)`.
+- **Return values.** Every drawing call returns the node it added;
+  `group()` is a context manager. `Canvas.render` and `prawn.render`
+  return a new `Image`.
 - **Same output on every backend.** The `backend=` argument changes speed,
   never meaning. Visual output is identical within the conformance tolerance
   (§9).
 - **Errors.** One exception hierarchy: `prawn.PrawnError` ⊃
   `ValidationError` (bad input, carries a path to the offending node or
-  attribute), `SvgParseError`, `UnsupportedFeatureError`,
+  attribute), `SvgParseError`, `FontError` (a malformed or unsupported font
+  file, or an unknown family at render time; defined in `prawn.font`, also
+  exported as `prawn.FontError`), `UnsupportedFeatureError`,
   `BackendUnavailableError`, `ImageDecodeError` (a malformed or unsupported
-  PNG file).
+  PNG file). Warnings: `prawn.svg.SvgWarning` (lenient parsing) and
+  `prawn.font.MissingGlyphWarning`.
 
 ---
 
@@ -177,7 +216,14 @@ mirror the supported SVG subset.
 The node for `<path>` is called `PathShape` so that `prawn.Path` can be the
 immutable path *geometry* value type, which is built fluently
 (`Path().move_to(0, 0).line_to(1, 1).close()`, O(N) for N segments) and is
-also used by text outlines and the lowering pass. Group opacity is
+also used by text outlines and the lowering pass. As in SVG, a `Rect`
+radius that is not given equals the other one (`Rect(..., rx=3)` has
+circular corners; both default to 0). `Path.arc_to` takes its two flags as
+True/False, 0/1 or 0.0/1.0; they are typed `float` so that
+`arc_to(*segment.args)` round-trips, and stored as 0.0 or 1.0. A `Text`
+holds one string, `content` (the element's character data); a `TextBatch`
+holds its column of strings as `texts`, the plural the batch fields and
+`Canvas.texts(texts=)` use (decided in the 0.9 review). Group opacity is
 `Group.style.opacity` (also exposed as `Group.opacity`), the same property
 as a shape's `opacity`. Shapes carry no transform of their own; transforms
 live on groups.
@@ -411,8 +457,8 @@ font = pw.Font.default()  # bundled font
 font = pw.Font.load("MyFont.otf")  # user font, parsed and validated
 c.text(
     100, 50, "Δt = 3.2 ms", font=font, size=14, fill="black", anchor="middle", baseline="alphabetic"
-)  # M1 has the Text node with font_family: str; the font= argument comes with prawn.font
-c.texts(x=xs, y=ys, text=labels, size=10)  # batched labels for plots
+)  # font=: a family name or a Font (§3)
+c.texts(x=xs, y=ys, texts=labels, size=10)  # batched labels for plots
 m = font.measure("Δt = 3.2 ms", size=14)  # width, ascent, descent, bbox
 ```
 
@@ -550,7 +596,15 @@ backend-independent way:
 2. **Flatten.** Béziers and arcs become line segments, using the transform
    and a flattening tolerance (default 0.1 device pixel). Flattening runs in
    user space with the tolerance divided by the transform's largest
-   singular value, so the bound holds in device space.
+   singular value, so the bound holds in device space. Full circles and
+   ellipses are *balanced* rather than inscribed: their vertices lie
+   slightly outside the curve (within the same tolerance), chosen so that a
+   fill has exactly the ellipse's area and a stroke's centerline has, for a
+   circle, exactly its length (so stroke area and dash positions are right).
+   An inscribed polygon is systematically light, by 4% for a circle of
+   radius 3 px. Arcs and Bézier segments in paths, rounded-rect corners and
+   glyph outlines are still inscribed (their endpoints are fixed): glyphs
+   come out about 0.5% light.
 3. **Stroke.** Strokes are expanded into fill polygons: joins, caps, dashes
    and miter limit. They are filled with nonzero. Stroking happens in user
    space and the outline is transformed afterwards, so stroke widths are
@@ -589,7 +643,10 @@ similarity transform, rects an axis-aligned one (and mitered stroke
 corners), polylines no fill, and no batch op takes dashed strokes. So a new backend is correct as soon as it implements
 `FillPolygons`, and it gets faster op by op. Fallback and native rendering of
 the same scene must agree within tolerance, and the conformance suite tests
-this.
+this. To keep that true for circles, a `Circles` fallback is flattened at a
+quarter of the tolerance (0.025 px by default; `CIRCLE_FALLBACK_TOLERANCE`
+in `prawn.lower.lowering`), for twice the vertices; at the full tolerance
+its edge pixels differ from the exact disc by up to 9/255.
 
 ### 5.2 Display list format
 
@@ -683,7 +740,7 @@ back). An explicit name, or a backend object, is never overridden.
 
 | Backend | Distribution | Implementation notes |
 |---|---|---|
-| `reference` | `prawn` (core) | Pure Python. **Clarity over speed**: it defines correct output. Native ops: `FillPolygons`, `Circles`, `Rects`; `Lines` and `Polylines` use the polygon fallback. *Polygons*: a sparse-scanline rasterizer. Each pixel row is cut at every edge endpoint into sub-bands; in a sub-band the edges are sorted, the winding number is walked (nonzero or evenodd), and every edge where the region starts or ends adds the exact area to its right, per pixel column (a running sum covers the columns after it). So coverage is the **exact area** wherever edges do not cross; where two edges swap order inside a sub-band, it is cut at *S* sub-scanlines per pixel row (default *S* = 16) and ordered at each piece's middle, the only approximation. Edges are clipped to the canvas (parts left or right of it, classified at their midpoints, become vertical edges on its border), so off-canvas and huge geometry costs nothing per pixel; an edge's x is always evaluated from its original endpoints (x = x_a + Δx·(y − y_a)/Δy, no slope), so a band of rows computes bit-for-bit the coverage of a full render. The reference is checked pixel by pixel against independent slow oracles (`tests/unit/backends/oracle.py`: exact per-pixel area with every crossing cut, center sampling, and a disc area by inclusion–exclusion) that a new backend's tests can reuse. *Circles*: the exact area of disc ∩ pixel in closed form, with a cancellation-free integral of √(r² − u²) (accurate to ~10⁻⁹ even at r = 10⁶); rings are outer minus inner disc. *Rects*: exact products of axis overlaps; frames are outer minus inner. Full runs are painted as single spans (byte translation tables for long translucent spans). Optional `threads=N` renders horizontal bands in parallel (each band on its own copy of its rows, layers included), with output identical to one thread; it pays off on free-threaded Python. |
+| `reference` | `prawn` (core) | Pure Python. **Clarity over speed**: it defines correct output. Native ops: `FillPolygons`, `Circles`, `Rects`; `Lines` and `Polylines` use the polygon fallback. *Polygons*: a sparse-scanline rasterizer. Each pixel row is cut at every edge endpoint into sub-bands; in a sub-band the edges are sorted, the winding number is walked (nonzero or evenodd), and every edge where the region starts or ends adds the exact area to its right, per pixel column (a running sum covers the columns after it). So coverage is the **exact area**, also where edges cross: two straight pieces cross inside a sub-band exactly when their order at its top differs from their order at its bottom; an insertion sort from one order to the other visits each crossing pair once (O(n + k) for k crossings), and each edge is split at its own crossings into pieces with a fixed role (entering, leaving or neither), each adding its exact area. The per-pixel error is float rounding (below 10⁻⁸ of a pixel), so any difference larger than 1/255 from the reference is the other backend's. (Until 0.9 the reference ordered crossing edges per 1/16-row piece instead, which was off by up to 10/255 where near-horizontal edges cross; `ReferenceBackend(subsamples=)` was removed with it.) Edges are clipped to the canvas (parts left or right of it, classified at their midpoints, become vertical edges on its border), so off-canvas and huge geometry costs nothing per pixel; an edge's x is always evaluated from its original endpoints (x = x_a + Δx·(y − y_a)/Δy, no slope), so a band of rows computes bit-for-bit the coverage of a full render. The reference is checked pixel by pixel against independent slow oracles (`tests/unit/backends/oracle.py`: exact per-pixel area with every crossing cut, center sampling, and a disc area by inclusion–exclusion) that a new backend's tests can reuse. *Circles*: the exact area of disc ∩ pixel in closed form, with a cancellation-free integral of √(r² − u²) (accurate to ~10⁻⁹ even at r = 10⁶); rings are outer minus inner disc. *Rects*: exact products of axis overlaps; frames are outer minus inner. Full runs are painted as single spans (byte translation tables for long translucent spans). Optional `threads=N` renders horizontal bands in parallel (each band on its own copy of its rows, layers included), with output identical to one thread; it pays off on free-threaded Python. The bands share the decoded ops as bytes and arrays, copied once, never as memoryviews: slicing one memoryview from several threads races on its buffer's export count on free-threaded CPython and can release the buffer under a live view. |
 | `fast-python` | `prawn` (core) | Optional later step: a faster pure Python path (integer arithmetic, `array` tricks, span filling) for users without native wheels. It is tested like any other backend. |
 | `rust` | `prawn-rs` (PyO3 + maturin) | Scalar port of the reference, plus specialized kernels for batch ops (signed-distance coverage for circles and lines). Tiled and multithreaded (rayon). |
 | `rust-avx512` | `prawn-rs` | Same crate, `std::arch` AVX-512 kernels with runtime detection (`is_x86_feature_detected!`). 16-lane f32 coverage evaluation, prefix-sum accumulation and blending. |
@@ -763,17 +820,37 @@ all of these hold:
 - per-channel |B − R| ≤ **T_max** for every pixel (default 8/255);
 - the fraction of pixels with any channel differing by more than **T_px**
   (default 2/255) is ≤ **P_budget** (default 0.5 %);
-- the total coverage (alpha sum) differs by ≤ **ε_area** (relative).
+- the total coverage differs by ≤ **ε_area** (relative, default 0.002).
+  On a transparent canvas the coverage is the alpha sum. On a background
+  the alpha sum is the same for every image and checks nothing, so the
+  coverage is the *ink*: per channel, the summed signed difference from
+  the scene's background pixel, taken in the channel where the expected
+  image has the most ink (with a floor of one pixel).
 
-Thresholds are set per scene in a sidecar file
+Thresholds are set per scene in an optional sidecar file
 (`corpus/<name>.toml`, read with the stdlib `tomllib`), so a hard scene can
-be loosened without loosening all of them. On failure the test writes
-`actual.png`, `expected.png` and `diff.png` to an artifacts directory.
+be loosened without loosening all of them, with a comment that records
+why and what was checked:
 
-Goldens are produced only by the reference backend (`python -m
-prawn.tools.regen_goldens`). Changes to them are reviewed as images in PRs.
-As an optional CI cross-check, the reference is also compared against
-**resvg** when it is installed. resvg is never a dependency.
+- `[tolerance]`: `t_max`, `t_px`, `p_budget`, `eps_area` for every backend;
+- `[fallback]`: further overrides for the forced `FillPolygons` fallback
+  only (no scene needs one at present);
+- `[resvg]`: the thresholds against resvg, or `skip = "reason"`;
+- `expect_warnings = ["MissingGlyphWarning", ...]`: warnings the scene
+  must raise (any other warning fails it).
+
+On failure the test writes `actual.png`, `expected.png` and `diff.png`
+(blue where the backend has less ink, red where it has more) to
+`tests/conformance/_artifacts/`.
+
+Goldens are produced only by the reference backend, with native ops:
+`uv run python tests/conformance/regen_goldens.py` (`--check` reports
+differences without writing). Changes to them are reviewed as images in
+PRs. As an optional cross-check, the reference is also compared against
+**resvg** when a `resvg` binary is on `PATH` (or named by
+`$PRAWN_RESVG`). resvg is never a dependency. Where they differ, the
+sidecar records the evidence; the usual referee is resvg at 16× zoom,
+box-filtered back to 1×, which is close to exact coverage.
 
 ### 9.3 Tooling
 
@@ -784,10 +861,11 @@ The runtime needs nothing beyond the stdlib. Development uses:
 - **ruff** for linting and formatting;
 - **ty** for type checking.
 
+- **hypothesis** for the property-based tests (§9.1, item 3; decided in
+  §12).
+
 These are declared as a development dependency group in `pyproject.toml`
 (`[dependency-groups] dev`) and are never installed with the package.
-Whether to add **hypothesis** for the property-based tests (§9.1, item 3) is
-still open (§12).
 
 ### 9.4 CI matrix
 
@@ -802,12 +880,28 @@ still open (§12).
 
 `tests/api/` holds a checked-in manifest of every public name and its
 signature (generated with `inspect`) in the public modules `prawn`,
-`prawn.backends`, `prawn.font` and `prawn.svg` (`import prawn` also imports the latter three;
-`prawn.Font` is `prawn.font.Font`). `prawn.lower` and `prawn.model` are
-internal. The test fails on any difference. A
-deliberate API change updates the manifest in the same PR, which makes every
-API change visible in review. From 1.0 on, the project follows semantic
-versioning: removals and breaking changes only in a major version.
+`prawn.backends`, `prawn.font` and `prawn.svg` (`import prawn` also imports
+the latter three; `prawn.Font` is `prawn.font.Font` and `prawn.FontError`
+is `prawn.font.FontError`). `prawn.lower`, `prawn.model`, `prawn.raster`
+and every `_`-prefixed name are internal. The test fails on any
+difference. A deliberate API change updates the manifest in the same PR
+(`uv run pytest tests/api --update-api`), which makes every API change
+visible in review.
+
+`tests/api/test_conventions.py` checks the rules of §3 across the whole
+surface: every public name and public class member has a docstring (a
+short, shrinking list of members owned by other areas is still exempt),
+style and text options are keyword-only on every `Canvas` method, and
+Canvas batch arguments are named after the batch node's fields.
+`tests/api/test_docs.py` executes the §3 sketch and the README's code
+blocks, so the documented API cannot drift from the real one.
+
+**0.9 freeze candidate.** Version `0.9.0.dev0` (M5) is the candidate: the
+manifest at that point is the proposed 1.0 surface, reviewed as a whole.
+Until 1.0, changes to it still happen, but only to fix mistakes found in
+that review, each listed in the change that makes it. From 1.0 on, the
+project follows semantic versioning: removals and breaking changes only in
+a major version.
 
 ---
 
@@ -834,11 +928,13 @@ versioning: removals and breaking changes only in a major version.
 | **M1** Model ✅ | colors, geometry, nodes, batches, validation, limits, errors | Accept/reject tables pass |
 | **M2** SVG I/O ✅ | writer, hardened reader, strict/lenient modes | Round-trip property passes; hostile-input suite passes |
 | **M3** Lowering ✅ | resolve, flatten, stroke, dash, display list | Geometry property tests pass |
-| **M4** Reference rasterizer (mostly done) | `Image`, PNG, sparse-scanline AA, analytic circles | Area invariants pass; goldens generated and reviewed |
-| | *M4 status:* done: `Image` (buffer protocol, PNG/PPM), the hardened PNG decoder, the backend protocol and registry (entry points, `auto`, `PRAWN_BACKEND`), the reference backend (exact-area polygons, analytic circles, exact rects, layers, optional threads), `prawn.render` / `Canvas.render`, `bench/bench_reference.py`. Open: the conformance corpus and golden images (§9.1 item 4, §9.2) | |
-| **M4.5** Text (partly done) | font parsing (glyf, CFF), shaping, `Text` node, `measure()`, SVG `<text>` and outline output | Text conformance scenes pass; hostile-font suite passes |
-| | *M4.5 status:* done: `prawn.font` (parsing, shaping, `measure`, `text_path`; hostile-font and HarfBuzz cross-check suites pass), text lowering to `FillPolygons`, `to_svg(text="outlines")`. Open: text conformance scenes (need the M4 rasterizer), the `Glyphs` op, `Canvas.text(font=...)` | |
-| **M5** API freeze candidate (0.9) | benchmarks, docs, examples | API manifest locked for review |
+| **M4** Reference rasterizer ✅ | `Image`, PNG, sparse-scanline AA, analytic circles | Area invariants pass; goldens generated and reviewed |
+| | *M4 status:* done: `Image` (buffer protocol, PNG/PPM), the hardened PNG decoder, the backend protocol and registry (entry points, `auto`, `PRAWN_BACKEND`), the reference backend (exact-area polygons, **exact also where edges cross** since 0.9, analytic circles, exact rects, layers, optional threads), `prawn.render` / `Canvas.render`. The conformance suite (§9.1 item 4, §9.2): 61 scenes in `tests/conformance/corpus` with reviewed goldens, run per backend in native and forced-fallback mode, an ink-based coverage check, sidecar tolerances with recorded evidence, and the optional resvg cross-check (60 scenes agree, 1 skipped with its reason); property tests in `tests/properties` for every backend (area, translation, fill-rule and opacity invariants). Balanced flattening of circles and ellipses, and a finer circle-batch fallback, so native and fallback circles agree within the default tolerance (§5) | |
+| **M4.5** Text ✅ | font parsing (glyf, CFF), shaping, `Text` node, `measure()`, SVG `<text>` and outline output | Text conformance scenes pass; hostile-font suite passes |
+| | *M4.5 status:* done: `prawn.font` (parsing, shaping, `measure`, `text_path`; hostile-font and HarfBuzz cross-check suites pass), text lowering to `FillPolygons`, `to_svg(text="outlines")`, `Canvas.text(font=...)` / `Canvas.texts(font=...)` with a family name or a `Font` (M5), and the text conformance scenes (sizes, anchors, baselines, kerning, ligatures, accents, Greek/Cyrillic, whitespace, missing glyphs, stroked text, text batches). Open (future work, not needed for 1.0): the `Glyphs` op (§4.6, §5) | |
+| **M5** API freeze candidate (0.9) ✅ | benchmarks, docs, examples | API manifest locked for review |
+| | *M5 status:* done: version `0.9.0.dev0` (not released); a whole-surface API review (§3: `font=` taking a name or a `Font`, `prawn.FontError`, no public `Font` constructor, keyword-only `Canvas(background=)` and `group(opacity=)`, `Canvas.texts(texts=)`, a `Rect` radius defaulting to the other one, `ReferenceBackend(subsamples=)` removed, the `arc_to` flag types and `Text.content` / `TextBatch.texts` decided (§4.1), a docstring on every public name and member) with its conventions test and a test that runs the §3 sketch and the README code (§9.5); `bench/run.py`, a unified benchmark (build, SVG write/parse, lower, raster per backend at 10³–10⁶ items) with `bench/results/baseline.json`; `examples/` (scatter plot, line chart, transformed pattern, text specimen, SVG to PNG); a README quick start. The manifest is ready for review | |
+| | *Open after M5:* (1) glyph outlines, path arcs/Béziers and rounded-rect corners are flattened to inscribed chords, so text comes out about 0.5–0.7% light against exact coverage; every backend gets the same polygons, so the suite cannot see it (area-balanced Bézier flattening, then regenerate the goldens and re-measure the `[resvg] eps_area` values). (2) Whether a dash that crosses the start of a closed shape joins up there: prawn joins it, resvg and Skia do not (`stroke_dashes_curves`). (3) Text is slow in the reference (about 0.6 ms to lower and 1.3 ms to rasterize a short label), so the text benchmarks stop at 10⁴; the `Glyphs` op and native backends address it. (4) `Canvas.text(font=Font)` registers the font per process; a document rendered in another process needs the same registration there (documented, by design). (5) The license (§12) | |
 | **M6** `rust` | scalar port + batch kernels, multithreaded | Full conformance suite passes |
 | **M7** `rust-avx512` | SIMD kernels | Conformance passes; benchmark speedup vs. `rust` |
 | **M8** `gl` | headless EGL backend | Conformance passes on llvmpipe |
@@ -855,18 +951,25 @@ versioning: removals and breaking changes only in a major version.
 2. **License.** Not chosen yet. Until it is, the repository has no license
    file and accepts no outside contributions, so the copyright stays with one
    owner and any license can still be picked.
-3. **Blending space.** sRGB (browser-compatible, proposed) or linear light
-   (more physically correct)?
-4. **Reference sub-scanline count *S*.** 16 is the default
-   (`ReferenceBackend(subsamples=...)`). Since the reference computes exact
-   area between edges that do not cross, *S* only affects pixels where
-   edges cross (self-intersections, overlapping stroke pieces).
+3. ~~**Blending space.**~~ **Decided: sRGB** (browser-compatible), as §6
+   specifies; linear-light blending may become an opt-in later.
+4. ~~**Reference sub-scanline count *S*.**~~ **Obsolete (0.9):** the
+   reference now cuts its sub-bands at every edge crossing, so its coverage
+   is exact everywhere and there is no *S* (§7.2).
 5. **GL flavor.** Raw OpenGL via EGL + ctypes (no extra dependency) or wgpu
    (portable compute, adds a dependency to `prawn-gl` only)?
-6. **Batch input types.** Accept any buffer-protocol object (proposed), or
-   also arbitrary iterables, with a copy?
+6. ~~**Batch input types.**~~ **Decided: both.** Any buffer-protocol object
+   of an int or float format (NumPy arrays included, no NumPy dependency),
+   and also sequences and scalars, which are copied into float64 columns
+   (§4.1).
 7. ~~**Text.**~~ **Decided: in v1**, with a bundled font plus user fonts,
    and `<text>` or outline SVG output (§4.6).
 8. ~~**Writing systems for text.**~~ **Decided: Western scripts** (Latin,
    Greek, Cyrillic), left to right (§4.6).
-9. **hypothesis** as a development dependency for property-based tests?
+9. ~~**hypothesis**~~ **Decided: yes**, as a development dependency
+   (`[dependency-groups] dev`) for the property-based tests; it is never a
+   runtime dependency.
+10. ~~**`font=` with a `Font` object.**~~ **Decided (M5):** `Canvas.text` and
+    `Canvas.texts` take a family name or a `Font`; a `Font` is registered
+    under its family name only if that name is free or already means the
+    same font, and never replaces another font (§3).

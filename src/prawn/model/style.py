@@ -57,23 +57,31 @@ type Paint = Color
 
 
 class FillRule(StrEnum):
+    """How the inside of a self-overlapping shape is decided (SVG ``fill-rule``)."""
+
     NONZERO = "nonzero"
     EVENODD = "evenodd"
 
 
 class LineCap(StrEnum):
+    """The shape of the ends of an open stroked subpath (SVG ``stroke-linecap``)."""
+
     BUTT = "butt"
     ROUND = "round"
     SQUARE = "square"
 
 
 class LineJoin(StrEnum):
+    """The shape of a stroke's corners (SVG ``stroke-linejoin``)."""
+
     MITER = "miter"
     ROUND = "round"
     BEVEL = "bevel"
 
 
 class TextAnchor(StrEnum):
+    """Which point of a text run lies at its x (SVG ``text-anchor``)."""
+
     START = "start"
     MIDDLE = "middle"
     END = "end"

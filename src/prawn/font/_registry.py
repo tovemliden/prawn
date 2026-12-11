@@ -36,13 +36,49 @@ def register(font: Font, name: str | None = None) -> None:
         raise ValidationError(f"expected a Font, got {describe(font)}", "register.font")
     if name is None:
         name = font.family
-    check_font_family(name, "register.name")
-    if "," in name or name.strip()[0] in "'\"":
-        raise ValidationError(
-            "a font name may not contain ',' or start with a quote", "register.name"
-        )
+    _check_name(name, "register.name")
     with _LOCK:
         _FONTS[_key(name)] = font
+
+
+def _check_name(name: str, path: str) -> None:
+    check_font_family(name, path)
+    if "," in name or name.strip()[0] in "'\"":
+        raise ValidationError("a font name may not contain ',' or start with a quote", path)
+
+
+def use(font: Font) -> str:
+    """Internal (``Canvas.text(font=...)``): the family name that resolves to ``font``.
+
+    Registers ``font`` under its family name if that name is free. If the
+    name already resolves to the same font, or to a font parsed from the
+    same bytes, nothing changes. A different font under that name is never
+    replaced: that raises ``ValidationError`` (path ``font``), since
+    replacing it would change how other documents render.
+    """
+    family = font.family
+    try:
+        _check_name(family, "font")
+    except ValidationError as err:
+        raise ValidationError(
+            f"cannot use family name {family!r} ({err.message}); register the font under "
+            "another name with prawn.font.register(font, name) and pass font=name",
+            "font",
+        ) from None
+    key = _key(family)
+    bundled = Font.default() if key in _DEFAULT_NAMES else None
+    with _LOCK:
+        current = _FONTS.get(key, bundled)
+        if current is None:
+            _FONTS[key] = font
+            return family
+    if current is font or current._data == font._data:
+        return family
+    raise ValidationError(
+        f"a different font is already registered as {family!r}; register this one under "
+        "its own name with prawn.font.register(font, name) and pass font=name",
+        "font",
+    )
 
 
 def _lookup(name: str) -> Font | None:

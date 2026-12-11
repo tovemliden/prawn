@@ -1,0 +1,736 @@
+{
+ "name": "baseline",
+ "created": "2026-12-11T21:28:08+00:00",
+ "prawn": "0.9.0.dev0",
+ "python": "3.14.6",
+ "free_threaded": false,
+ "implementation": "CPython",
+ "system": "Linux",
+ "machine": "x86_64",
+ "cpu_count": 4,
+ "canvas": [
+  1024,
+  1024
+ ],
+ "budget_s": 60.0,
+ "backends": [
+  "reference"
+ ],
+ "results": [
+  {
+   "stage": "build",
+   "scene": "circles",
+   "n": 1000,
+   "backend": "-",
+   "seconds": 9.017400043376256e-05,
+   "ns_per_item": 90.17400043376256,
+   "runs": 3
+  },
+  {
+   "stage": "svg_write",
+   "scene": "circles",
+   "n": 1000,
+   "backend": "-",
+   "seconds": 0.001528229999166797,
+   "ns_per_item": 1528.229999166797,
+   "runs": 3
+  },
+  {
+   "stage": "svg_parse",
+   "scene": "circles",
+   "n": 1000,
+   "backend": "-",
+   "seconds": 0.009390234999955283,
+   "ns_per_item": 9390.234999955283,
+   "runs": 3
+  },
+  {
+   "stage": "lower",
+   "scene": "circles",
+   "n": 1000,
+   "backend": "reference",
+   "seconds": 0.00018593700042401906,
+   "ns_per_item": 185.93700042401906,
+   "runs": 3
+  },
+  {
+   "stage": "raster",
+   "scene": "circles",
+   "n": 1000,
+   "backend": "reference",
+   "seconds": 0.09129218599991873,
+   "ns_per_item": 91292.18599991873,
+   "runs": 3
+  },
+  {
+   "stage": "build",
+   "scene": "circles",
+   "n": 10000,
+   "backend": "-",
+   "seconds": 0.00038530399979208596,
+   "ns_per_item": 38.530399979208596,
+   "runs": 3
+  },
+  {
+   "stage": "svg_write",
+   "scene": "circles",
+   "n": 10000,
+   "backend": "-",
+   "seconds": 0.016980465999949956,
+   "ns_per_item": 1698.0465999949956,
+   "runs": 3
+  },
+  {
+   "stage": "svg_parse",
+   "scene": "circles",
+   "n": 10000,
+   "backend": "-",
+   "seconds": 0.08976880299996992,
+   "ns_per_item": 8976.880299996992,
+   "runs": 3
+  },
+  {
+   "stage": "lower",
+   "scene": "circles",
+   "n": 10000,
+   "backend": "reference",
+   "seconds": 0.0013733319992752513,
+   "ns_per_item": 137.33319992752513,
+   "runs": 3
+  },
+  {
+   "stage": "raster",
+   "scene": "circles",
+   "n": 10000,
+   "backend": "reference",
+   "seconds": 0.9567661960008991,
+   "ns_per_item": 95676.6196000899,
+   "runs": 1
+  },
+  {
+   "stage": "build",
+   "scene": "circles",
+   "n": 100000,
+   "backend": "-",
+   "seconds": 0.00459373200101254,
+   "ns_per_item": 45.937320010125404,
+   "runs": 3
+  },
+  {
+   "stage": "svg_write",
+   "scene": "circles",
+   "n": 100000,
+   "backend": "-",
+   "seconds": 0.18860329600101977,
+   "ns_per_item": 1886.0329600101977,
+   "runs": 3
+  },
+  {
+   "stage": "svg_parse",
+   "scene": "circles",
+   "n": 100000,
+   "backend": "-",
+   "seconds": 0.9612182079999911,
+   "ns_per_item": 9612.182079999911,
+   "runs": 1
+  },
+  {
+   "stage": "lower",
+   "scene": "circles",
+   "n": 100000,
+   "backend": "reference",
+   "seconds": 0.012679639999987558,
+   "ns_per_item": 126.79639999987558,
+   "runs": 3
+  },
+  {
+   "stage": "raster",
+   "scene": "circles",
+   "n": 100000,
+   "backend": "reference",
+   "seconds": 9.602639083999748,
+   "ns_per_item": 96026.39083999748,
+   "runs": 1
+  },
+  {
+   "stage": "build",
+   "scene": "circles",
+   "n": 1000000,
+   "backend": "-",
+   "seconds": 0.0491303959988727,
+   "ns_per_item": 49.1303959988727,
+   "runs": 3
+  },
+  {
+   "stage": "svg_write",
+   "scene": "circles",
+   "n": 1000000,
+   "backend": "-",
+   "seconds": 1.9459762409987889,
+   "ns_per_item": 1945.9762409987889,
+   "runs": 1
+  },
+  {
+   "stage": "svg_parse",
+   "scene": "circles",
+   "n": 1000000,
+   "backend": "-",
+   "seconds": 9.543851693999386,
+   "ns_per_item": 9543.851693999386,
+   "runs": 1
+  },
+  {
+   "stage": "lower",
+   "scene": "circles",
+   "n": 1000000,
+   "backend": "reference",
+   "seconds": 0.12753921799958334,
+   "ns_per_item": 127.53921799958336,
+   "runs": 3
+  },
+  {
+   "stage": "raster",
+   "scene": "circles",
+   "n": 1000000,
+   "backend": "reference",
+   "skipped": "over budget",
+   "estimate_s": 96.0
+  },
+  {
+   "stage": "build",
+   "scene": "rects",
+   "n": 1000,
+   "backend": "-",
+   "seconds": 9.136900007433724e-05,
+   "ns_per_item": 91.36900007433724,
+   "runs": 3
+  },
+  {
+   "stage": "svg_write",
+   "scene": "rects",
+   "n": 1000,
+   "backend": "-",
+   "seconds": 0.0019679630004247883,
+   "ns_per_item": 1967.9630004247883,
+   "runs": 3
+  },
+  {
+   "stage": "svg_parse",
+   "scene": "rects",
+   "n": 1000,
+   "backend": "-",
+   "seconds": 0.010343984000428463,
+   "ns_per_item": 10343.984000428463,
+   "runs": 3
+  },
+  {
+   "stage": "lower",
+   "scene": "rects",
+   "n": 1000,
+   "backend": "reference",
+   "seconds": 0.0004975409992766799,
+   "ns_per_item": 497.5409992766799,
+   "runs": 3
+  },
+  {
+   "stage": "raster",
+   "scene": "rects",
+   "n": 1000,
+   "backend": "reference",
+   "seconds": 0.0260194769998634,
+   "ns_per_item": 26019.4769998634,
+   "runs": 3
+  },
+  {
+   "stage": "build",
+   "scene": "rects",
+   "n": 10000,
+   "backend": "-",
+   "seconds": 0.0006153249996714294,
+   "ns_per_item": 61.53249996714294,
+   "runs": 3
+  },
+  {
+   "stage": "svg_write",
+   "scene": "rects",
+   "n": 10000,
+   "backend": "-",
+   "seconds": 0.023143743999753497,
+   "ns_per_item": 2314.3743999753497,
+   "runs": 3
+  },
+  {
+   "stage": "svg_parse",
+   "scene": "rects",
+   "n": 10000,
+   "backend": "-",
+   "seconds": 0.10985013999925286,
+   "ns_per_item": 10985.013999925286,
+   "runs": 3
+  },
+  {
+   "stage": "lower",
+   "scene": "rects",
+   "n": 10000,
+   "backend": "reference",
+   "seconds": 0.0041120930000033695,
+   "ns_per_item": 411.20930000033695,
+   "runs": 3
+  },
+  {
+   "stage": "raster",
+   "scene": "rects",
+   "n": 10000,
+   "backend": "reference",
+   "seconds": 0.24255575200004387,
+   "ns_per_item": 24255.575200004387,
+   "runs": 3
+  },
+  {
+   "stage": "build",
+   "scene": "rects",
+   "n": 100000,
+   "backend": "-",
+   "seconds": 0.005785047000244958,
+   "ns_per_item": 57.85047000244958,
+   "runs": 3
+  },
+  {
+   "stage": "svg_write",
+   "scene": "rects",
+   "n": 100000,
+   "backend": "-",
+   "seconds": 0.23965176499950758,
+   "ns_per_item": 2396.5176499950758,
+   "runs": 3
+  },
+  {
+   "stage": "svg_parse",
+   "scene": "rects",
+   "n": 100000,
+   "backend": "-",
+   "seconds": 1.154489096999896,
+   "ns_per_item": 11544.89096999896,
+   "runs": 1
+  },
+  {
+   "stage": "lower",
+   "scene": "rects",
+   "n": 100000,
+   "backend": "reference",
+   "seconds": 0.050560837000375614,
+   "ns_per_item": 505.60837000375614,
+   "runs": 3
+  },
+  {
+   "stage": "raster",
+   "scene": "rects",
+   "n": 100000,
+   "backend": "reference",
+   "seconds": 2.5894135380003718,
+   "ns_per_item": 25894.135380003718,
+   "runs": 1
+  },
+  {
+   "stage": "build",
+   "scene": "rects",
+   "n": 1000000,
+   "backend": "-",
+   "seconds": 0.07604596000055608,
+   "ns_per_item": 76.04596000055608,
+   "runs": 3
+  },
+  {
+   "stage": "svg_write",
+   "scene": "rects",
+   "n": 1000000,
+   "backend": "-",
+   "seconds": 2.5971833169987804,
+   "ns_per_item": 2597.1833169987804,
+   "runs": 1
+  },
+  {
+   "stage": "svg_parse",
+   "scene": "rects",
+   "n": 1000000,
+   "backend": "-",
+   "seconds": 11.527293090999592,
+   "ns_per_item": 11527.293090999592,
+   "runs": 1
+  },
+  {
+   "stage": "lower",
+   "scene": "rects",
+   "n": 1000000,
+   "backend": "reference",
+   "seconds": 0.5610061789993779,
+   "ns_per_item": 561.0061789993779,
+   "runs": 1
+  },
+  {
+   "stage": "raster",
+   "scene": "rects",
+   "n": 1000000,
+   "backend": "reference",
+   "seconds": 25.52618480500132,
+   "ns_per_item": 25526.18480500132,
+   "runs": 1
+  },
+  {
+   "stage": "build",
+   "scene": "lines",
+   "n": 1000,
+   "backend": "-",
+   "seconds": 6.952000148885418e-05,
+   "ns_per_item": 69.52000148885418,
+   "runs": 3
+  },
+  {
+   "stage": "svg_write",
+   "scene": "lines",
+   "n": 1000,
+   "backend": "-",
+   "seconds": 0.0021811690003232798,
+   "ns_per_item": 2181.1690003232798,
+   "runs": 3
+  },
+  {
+   "stage": "svg_parse",
+   "scene": "lines",
+   "n": 1000,
+   "backend": "-",
+   "seconds": 0.010692337998989387,
+   "ns_per_item": 10692.337998989387,
+   "runs": 3
+  },
+  {
+   "stage": "lower",
+   "scene": "lines",
+   "n": 1000,
+   "backend": "reference",
+   "seconds": 0.005305971000780119,
+   "ns_per_item": 5305.971000780119,
+   "runs": 3
+  },
+  {
+   "stage": "raster",
+   "scene": "lines",
+   "n": 1000,
+   "backend": "reference",
+   "seconds": 0.06973736899999494,
+   "ns_per_item": 69737.36899999494,
+   "runs": 3
+  },
+  {
+   "stage": "build",
+   "scene": "lines",
+   "n": 10000,
+   "backend": "-",
+   "seconds": 0.0003877589988405816,
+   "ns_per_item": 38.77589988405816,
+   "runs": 3
+  },
+  {
+   "stage": "svg_write",
+   "scene": "lines",
+   "n": 10000,
+   "backend": "-",
+   "seconds": 0.02306788699934259,
+   "ns_per_item": 2306.788699934259,
+   "runs": 3
+  },
+  {
+   "stage": "svg_parse",
+   "scene": "lines",
+   "n": 10000,
+   "backend": "-",
+   "seconds": 0.1047195749997627,
+   "ns_per_item": 10471.95749997627,
+   "runs": 3
+  },
+  {
+   "stage": "lower",
+   "scene": "lines",
+   "n": 10000,
+   "backend": "reference",
+   "seconds": 0.04786485200020252,
+   "ns_per_item": 4786.485200020252,
+   "runs": 3
+  },
+  {
+   "stage": "raster",
+   "scene": "lines",
+   "n": 10000,
+   "backend": "reference",
+   "seconds": 0.6933613590008463,
+   "ns_per_item": 69336.13590008463,
+   "runs": 1
+  },
+  {
+   "stage": "build",
+   "scene": "lines",
+   "n": 100000,
+   "backend": "-",
+   "seconds": 0.002908450000177254,
+   "ns_per_item": 29.08450000177254,
+   "runs": 3
+  },
+  {
+   "stage": "svg_write",
+   "scene": "lines",
+   "n": 100000,
+   "backend": "-",
+   "seconds": 0.22898676700060605,
+   "ns_per_item": 2289.8676700060605,
+   "runs": 3
+  },
+  {
+   "stage": "svg_parse",
+   "scene": "lines",
+   "n": 100000,
+   "backend": "-",
+   "seconds": 1.047247212000002,
+   "ns_per_item": 10472.47212000002,
+   "runs": 1
+  },
+  {
+   "stage": "lower",
+   "scene": "lines",
+   "n": 100000,
+   "backend": "reference",
+   "seconds": 0.5448438330004137,
+   "ns_per_item": 5448.438330004137,
+   "runs": 1
+  },
+  {
+   "stage": "raster",
+   "scene": "lines",
+   "n": 100000,
+   "backend": "reference",
+   "seconds": 7.2756696220003505,
+   "ns_per_item": 72756.6962200035,
+   "runs": 1
+  },
+  {
+   "stage": "build",
+   "scene": "lines",
+   "n": 1000000,
+   "backend": "-",
+   "seconds": 0.031953100999089656,
+   "ns_per_item": 31.953100999089656,
+   "runs": 3
+  },
+  {
+   "stage": "svg_write",
+   "scene": "lines",
+   "n": 1000000,
+   "backend": "-",
+   "seconds": 2.5577610090003873,
+   "ns_per_item": 2557.7610090003873,
+   "runs": 1
+  },
+  {
+   "stage": "svg_parse",
+   "scene": "lines",
+   "n": 1000000,
+   "backend": "-",
+   "seconds": 11.177521805000652,
+   "ns_per_item": 11177.521805000652,
+   "runs": 1
+  },
+  {
+   "stage": "lower",
+   "scene": "lines",
+   "n": 1000000,
+   "backend": "reference",
+   "seconds": 5.139596514000004,
+   "ns_per_item": 5139.596514000004,
+   "runs": 1
+  },
+  {
+   "stage": "raster",
+   "scene": "lines",
+   "n": 1000000,
+   "backend": "reference",
+   "skipped": "over budget",
+   "estimate_s": 72.8
+  },
+  {
+   "stage": "build",
+   "scene": "texts",
+   "n": 1000,
+   "backend": "-",
+   "seconds": 0.0004127649990550708,
+   "ns_per_item": 412.7649990550708,
+   "runs": 3
+  },
+  {
+   "stage": "svg_write",
+   "scene": "texts",
+   "n": 1000,
+   "backend": "-",
+   "seconds": 0.0024338749990420183,
+   "ns_per_item": 2433.8749990420183,
+   "runs": 3
+  },
+  {
+   "stage": "svg_parse",
+   "scene": "texts",
+   "n": 1000,
+   "backend": "-",
+   "seconds": 0.008973255000455538,
+   "ns_per_item": 8973.255000455538,
+   "runs": 3
+  },
+  {
+   "stage": "lower",
+   "scene": "texts",
+   "n": 1000,
+   "backend": "reference",
+   "seconds": 0.5821474589993159,
+   "ns_per_item": 582147.4589993159,
+   "runs": 1
+  },
+  {
+   "stage": "raster",
+   "scene": "texts",
+   "n": 1000,
+   "backend": "reference",
+   "seconds": 1.1684258130007947,
+   "ns_per_item": 1168425.8130007947,
+   "runs": 1
+  },
+  {
+   "stage": "build",
+   "scene": "texts",
+   "n": 10000,
+   "backend": "-",
+   "seconds": 0.003855461000057403,
+   "ns_per_item": 385.5461000057403,
+   "runs": 3
+  },
+  {
+   "stage": "svg_write",
+   "scene": "texts",
+   "n": 10000,
+   "backend": "-",
+   "seconds": 0.027752079000492813,
+   "ns_per_item": 2775.2079000492813,
+   "runs": 3
+  },
+  {
+   "stage": "svg_parse",
+   "scene": "texts",
+   "n": 10000,
+   "backend": "-",
+   "seconds": 0.09805739500006894,
+   "ns_per_item": 9805.739500006894,
+   "runs": 3
+  },
+  {
+   "stage": "lower",
+   "scene": "texts",
+   "n": 10000,
+   "backend": "reference",
+   "seconds": 5.854592382000192,
+   "ns_per_item": 585459.2382000191,
+   "runs": 1
+  },
+  {
+   "stage": "raster",
+   "scene": "texts",
+   "n": 10000,
+   "backend": "reference",
+   "seconds": 12.432845124001688,
+   "ns_per_item": 1243284.512400169,
+   "runs": 1
+  },
+  {
+   "stage": "build",
+   "scene": "texts",
+   "n": 100000,
+   "backend": "-",
+   "seconds": 0.03828043599969533,
+   "ns_per_item": 382.8043599969533,
+   "runs": 3
+  },
+  {
+   "stage": "svg_write",
+   "scene": "texts",
+   "n": 100000,
+   "backend": "-",
+   "seconds": 0.29431129499971576,
+   "ns_per_item": 2943.1129499971576,
+   "runs": 3
+  },
+  {
+   "stage": "svg_parse",
+   "scene": "texts",
+   "n": 100000,
+   "backend": "-",
+   "seconds": 0.9817278909995366,
+   "ns_per_item": 9817.278909995366,
+   "runs": 1
+  },
+  {
+   "stage": "lower",
+   "scene": "texts",
+   "n": 100000,
+   "backend": "reference",
+   "seconds": 62.540863995998734,
+   "ns_per_item": 625408.6399599874,
+   "runs": 1
+  },
+  {
+   "stage": "raster",
+   "scene": "texts",
+   "n": 100000,
+   "backend": "reference",
+   "skipped": "over budget",
+   "estimate_s": 124.3
+  },
+  {
+   "stage": "build",
+   "scene": "texts",
+   "n": 1000000,
+   "backend": "-",
+   "seconds": 0.3798885140004131,
+   "ns_per_item": 379.8885140004131,
+   "runs": 3
+  },
+  {
+   "stage": "svg_write",
+   "scene": "texts",
+   "n": 1000000,
+   "backend": "-",
+   "seconds": 3.131482233000497,
+   "ns_per_item": 3131.482233000497,
+   "runs": 1
+  },
+  {
+   "stage": "svg_parse",
+   "scene": "texts",
+   "n": 1000000,
+   "backend": "-",
+   "seconds": 10.292645765999623,
+   "ns_per_item": 10292.645765999623,
+   "runs": 1
+  },
+  {
+   "stage": "lower",
+   "scene": "texts",
+   "n": 1000000,
+   "backend": "reference",
+   "skipped": "over budget",
+   "estimate_s": 625.4
+  },
+  {
+   "stage": "raster",
+   "scene": "texts",
+   "n": 1000000,
+   "backend": "reference",
+   "skipped": "over budget",
+   "estimate_s": 1243.3
+  }
+ ]
+}

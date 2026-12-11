@@ -149,27 +149,35 @@ class Path:
     # --- builder ---
 
     def move_to(self, x: float, y: float) -> Path:
+        """``M``: start a new subpath at (x, y)."""
         return self._append("M", x, y)
 
     def line_to(self, x: float, y: float) -> Path:
+        """``L``: a straight line to (x, y)."""
         return self._append("L", x, y)
 
     def hline_to(self, x: float) -> Path:
+        """``H``: a horizontal line to x."""
         return self._append("H", x)
 
     def vline_to(self, y: float) -> Path:
+        """``V``: a vertical line to y."""
         return self._append("V", y)
 
     def cubic_to(self, x1: float, y1: float, x2: float, y2: float, x: float, y: float) -> Path:
+        """``C``: a cubic Bézier to (x, y) with control points (x1, y1) and (x2, y2)."""
         return self._append("C", x1, y1, x2, y2, x, y)
 
     def smooth_cubic_to(self, x2: float, y2: float, x: float, y: float) -> Path:
+        """``S``: a cubic Bézier whose first control point mirrors the previous one."""
         return self._append("S", x2, y2, x, y)
 
     def quad_to(self, x1: float, y1: float, x: float, y: float) -> Path:
+        """``Q``: a quadratic Bézier to (x, y) with control point (x1, y1)."""
         return self._append("Q", x1, y1, x, y)
 
     def smooth_quad_to(self, x: float, y: float) -> Path:
+        """``T``: a quadratic Bézier whose control point mirrors the previous one."""
         return self._append("T", x, y)
 
     def arc_to(
@@ -182,10 +190,16 @@ class Path:
         x: float,
         y: float,
     ) -> Path:
-        """SVG elliptical arc. ``large_arc`` and ``sweep`` are bools or 0/1."""
+        """``A``: an elliptical arc to (x, y), with SVG's radii, rotation and flags.
+
+        ``large_arc`` and ``sweep`` are flags: True/False, 0/1 or 0.0/1.0
+        (typed ``float`` so that ``arc_to(*segment.args)`` round-trips; they
+        are stored as 0.0 or 1.0 in ``segments``). Anything else is rejected.
+        """
         return self._append("A", rx, ry, rotation, large_arc, sweep, x, y)
 
     def close(self) -> Path:
+        """``Z``: close the current subpath with a line to its start."""
         return self._append("Z")
 
     # --- reading ---
@@ -197,6 +211,7 @@ class Path:
 
     @property
     def segments(self) -> tuple[Segment, ...]:
+        """The segments in order, each an absolute command letter and its arguments."""
         cmds, coords = self._snapshot()
         out: list[Segment] = []
         j = 0

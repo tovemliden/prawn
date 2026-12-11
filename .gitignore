@@ -42,3 +42,8 @@ tests/conformance/_artifacts/
 .vscode/
 *.swp
 .DS_Store
+
+# --- Benchmark and example output ---
+bench/results/*.json
+!bench/results/baseline.json
+examples/out/

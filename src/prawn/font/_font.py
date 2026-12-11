@@ -5,7 +5,7 @@ import threading
 import warnings
 from dataclasses import dataclass
 from importlib.resources import files
-from typing import NamedTuple, Self
+from typing import NamedTuple, Never, Self
 
 from prawn._validate import describe, member, number, validating
 from prawn.errors import ValidationError
@@ -93,6 +93,7 @@ class Font:
         "_cff",
         "_cmap",
         "_cmap_cache",
+        "_data",
         "_family",
         "_glyf",
         "_head",
@@ -113,6 +114,7 @@ class Font:
     _cff: Cff | None
     _cmap: _sfnt.Cmap
     _cmap_cache: dict[int, int]
+    _data: bytes
     _family: str
     _glyf: Glyf | None
     _head: _sfnt.Head
@@ -126,7 +128,9 @@ class Font:
     _path_cache: dict[int, Path]
     _units_per_em: int
 
-    def __init__(self) -> None:
+    def __new__(cls, *args: object, **kwargs: object) -> Never:
+        # Internal construction goes through ``_parse`` (``object.__new__``);
+        # there is deliberately no public constructor.
         raise TypeError("use Font.default() or Font.load(...) to get a Font")
 
     # --- construction ---
@@ -183,6 +187,7 @@ class Font:
     @classmethod
     def _parse(cls, data: bytes) -> Self:
         self = object.__new__(cls)
+        self._data = data
         buf = Buf(data, "font")
         version, tables = _sfnt.read_directory(buf)
         head = _sfnt.parse_head(_sfnt.require(tables, "head"))

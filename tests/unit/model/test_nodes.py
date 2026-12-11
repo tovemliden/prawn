@@ -41,6 +41,13 @@ def test_rect() -> None:
     assert Rect(0, 0, 0, 0, rx=1, ry=2, style=Style(fill="red")).style.fill == Color(255, 0, 0)
 
 
+def test_rect_radius_defaults_to_the_other_radius() -> None:
+    # As in SVG (and Canvas.rect): one radius given means a circular corner.
+    assert (Rect(0, 0, 10, 10, rx=3).rx, Rect(0, 0, 10, 10, rx=3).ry) == (3.0, 3.0)
+    assert (Rect(0, 0, 10, 10, ry=2).rx, Rect(0, 0, 10, 10, ry=2).ry) == (2.0, 2.0)
+    assert (Rect(0, 0, 10, 10, rx=3, ry=0).rx, Rect(0, 0, 10, 10, rx=3, ry=0).ry) == (3.0, 0.0)
+
+
 def test_shapes() -> None:
     assert Circle(1, 2, 3).r == 3.0
     assert Ellipse(1, 2, 3, 4).ry == 4.0
@@ -116,7 +123,7 @@ BAD_NUMBERS = [math.nan, math.inf, -math.inf, True, "1", None]
         (lambda v: Rect(0, v, 1, 1), "Rect.y"),
         (lambda v: Rect(0, 0, v, 1), "Rect.w"),
         (lambda v: Rect(0, 0, 1, v), "Rect.h"),
-        (lambda v: Rect(0, 0, 1, 1, rx=v), "Rect.rx"),
+        (lambda v: Rect(0, 0, 1, 1, rx=v if v is not None else -1), "Rect.rx"),  # None: auto
         (lambda v: Circle(v, 0, 1), "Circle.cx"),
         (lambda v: Circle(0, 0, v), "Circle.r"),
         (lambda v: Ellipse(0, 0, 1, v), "Ellipse.ry"),

@@ -121,10 +121,14 @@ class Image:
 
     @property
     def width(self) -> int:
+        """Width in pixels."""
+        """Width in pixels."""
         return self._width
 
     @property
     def height(self) -> int:
+        """Height in pixels."""
+        """Height in pixels."""
         return self._height
 
     @property
@@ -173,6 +177,8 @@ class Image:
         self._data[:] = bytes(len(self._data))
 
     def copy(self) -> Image:
+        """An independent copy with its own pixel buffer."""
+        """An independent copy with its own pixel buffer."""
         return Image(self._width, self._height, self._data)
 
     def __eq__(self, other: object) -> bool:

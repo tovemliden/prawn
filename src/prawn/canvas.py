@@ -12,9 +12,11 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-from prawn._validate import instance, reroot
+from prawn._validate import describe, instance, reroot
 from prawn.color import Color
 from prawn.errors import PrawnError, ValidationError
+from prawn.font._font import Font
+from prawn.font._registry import use as use_font
 from prawn.geometry import Affine, BBox
 from prawn.limits import Limits
 from prawn.model.batches import (
@@ -69,12 +71,45 @@ class _Frame:
     children: list[Node] = field(default_factory=list)
 
 
+def _with_font[N: Node](font: object, make: Callable[[str], N]) -> N:
+    """Build a text node for ``font`` (a family name or a Font; see ``Canvas.text``).
+
+    The node is validated before a Font is registered, so a failed call
+    leaves the registry unchanged.
+    """
+    if isinstance(font, str):
+        return make(font)
+    if not isinstance(font, Font):
+        raise ValidationError(
+            f"expected a font family name (str) or prawn.Font, got {describe(font)}", "Text.font"
+        )
+    node = make(font.family)
+    try:
+        use_font(font)
+    except ValidationError as err:
+        raise ValidationError(err.message, "Text.font") from None
+    return node
+
+
 def _is_shared(value: object) -> bool:
     return value is None or value is INHERIT or isinstance(value, (str, Color, Stroke))
 
 
 class Canvas:
     """Builds a Document with drawing calls; ``canvas.document`` is the result.
+
+    ``Canvas(width, height, *, background=None, view_box=None, limits=None)``:
+    ``width`` and ``height`` are the output size in pixels; ``view_box`` maps
+    a user-space rectangle onto it (default: the same size, origin top left,
+    y down). ``background`` (a color, default transparent) fills the image
+    before drawing.
+
+    Every drawing method validates its arguments at once, adds one node
+    and returns it. Style arguments are keyword-only and the same on every
+    method: ``fill``, ``stroke`` (a color, or a ``Stroke`` for width, caps,
+    joins and dashes), ``stroke_width``, ``opacity``, ``fill_rule``,
+    ``fill_opacity`` and ``stroke_opacity``; left out, they inherit from
+    the enclosing group (SVG semantics). ``None`` means no paint.
 
     ``limits`` applies to everything this canvas builds; by default the
     limits current when the canvas is created (``Limits.current()``) apply.
@@ -96,8 +131,8 @@ class Canvas:
         self,
         width: float,
         height: float,
-        background: Color | str | None = None,
         *,
+        background: Color | str | None = None,
         view_box: BBox | None = None,
         limits: Limits | None = None,
     ) -> None:
@@ -240,7 +275,7 @@ class Canvas:
         w: float,
         h: float,
         *,
-        rx: float = 0.0,
+        rx: float | None = None,
         ry: float | None = None,
         fill: PaintLike = INHERIT,
         stroke: StrokeLike = INHERIT,
@@ -250,9 +285,9 @@ class Canvas:
         fill_opacity: float | Inherit = INHERIT,
         stroke_opacity: float | Inherit = INHERIT,
     ) -> Rect:
-        """Add a rectangle. ``ry`` defaults to ``rx`` (as in SVG)."""
+        """Add a rectangle. A radius not given equals the other one (as in SVG)."""
         return self._shape(
-            lambda s: Rect(x, y, w, h, rx=rx, ry=rx if ry is None else ry, style=s),
+            lambda s: Rect(x, y, w, h, rx=rx, ry=ry, style=s),
             fill, stroke, stroke_width, opacity, fill_rule, fill_opacity, stroke_opacity,
         )  # fmt: skip
 
@@ -270,6 +305,7 @@ class Canvas:
         fill_opacity: float | Inherit = INHERIT,
         stroke_opacity: float | Inherit = INHERIT,
     ) -> Circle:
+        """Add a circle with center ``(cx, cy)`` and radius ``r``."""
         return self._shape(
             lambda s: Circle(cx, cy, r, style=s),
             fill, stroke, stroke_width, opacity, fill_rule, fill_opacity, stroke_opacity,
@@ -290,6 +326,7 @@ class Canvas:
         fill_opacity: float | Inherit = INHERIT,
         stroke_opacity: float | Inherit = INHERIT,
     ) -> Ellipse:
+        """Add an axis-aligned ellipse with center ``(cx, cy)`` and radii ``rx``, ``ry``."""
         return self._shape(
             lambda s: Ellipse(cx, cy, rx, ry, style=s),
             fill, stroke, stroke_width, opacity, fill_rule, fill_opacity, stroke_opacity,
@@ -310,6 +347,7 @@ class Canvas:
         fill_opacity: float | Inherit = INHERIT,
         stroke_opacity: float | Inherit = INHERIT,
     ) -> Line:
+        """Add a line segment from ``(x1, y1)`` to ``(x2, y2)`` (it needs a ``stroke``)."""
         return self._shape(
             lambda s: Line(x1, y1, x2, y2, style=s),
             fill, stroke, stroke_width, opacity, fill_rule, fill_opacity, stroke_opacity,
@@ -327,6 +365,7 @@ class Canvas:
         fill_opacity: float | Inherit = INHERIT,
         stroke_opacity: float | Inherit = INHERIT,
     ) -> Polyline:
+        """Add an open polyline through ``points`` (pairs, or an (N, 2) buffer)."""
         return self._shape(
             lambda s: Polyline(points, style=s),
             fill, stroke, stroke_width, opacity, fill_rule, fill_opacity, stroke_opacity,
@@ -344,6 +383,7 @@ class Canvas:
         fill_opacity: float | Inherit = INHERIT,
         stroke_opacity: float | Inherit = INHERIT,
     ) -> Polygon:
+        """Add a closed polygon through ``points`` (pairs, or an (N, 2) buffer)."""
         return self._shape(
             lambda s: Polygon(points, style=s),
             fill, stroke, stroke_width, opacity, fill_rule, fill_opacity, stroke_opacity,
@@ -361,6 +401,7 @@ class Canvas:
         fill_opacity: float | Inherit = INHERIT,
         stroke_opacity: float | Inherit = INHERIT,
     ) -> PathShape:
+        """Add a ``prawn.Path`` (lines, Béziers, arcs) as a shape."""
         return self._shape(
             lambda s: PathShape(path, style=s),
             fill, stroke, stroke_width, opacity, fill_rule, fill_opacity, stroke_opacity,
@@ -372,7 +413,7 @@ class Canvas:
         y: float,
         content: str,
         *,
-        font_family: str = "sans-serif",
+        font: str | Font = "sans-serif",
         size: float = 16.0,
         anchor: TextAnchor | str = TextAnchor.START,
         baseline: TextBaseline | str = TextBaseline.ALPHABETIC,
@@ -383,10 +424,27 @@ class Canvas:
         fill_opacity: float | Inherit = INHERIT,
         stroke_opacity: float | Inherit = INHERIT,
     ) -> Text:
+        """Add one line of text, placed at ``(x, y)`` by ``anchor`` and ``baseline``.
+
+        ``anchor`` and ``baseline`` work as SVG's ``text-anchor`` and
+        ``dominant-baseline``; ``size`` is the font size in user units.
+
+        ``font`` is a family name (or CSS-style list, resolved through
+        ``prawn.font.get`` when the text is rendered) or a ``prawn.Font``.
+        A ``Font`` is stored by its family name and registered under it if
+        that name is free; passing it again, or another ``Font`` loaded
+        from the same bytes, changes nothing. If the name already belongs
+        to a different font, the call raises ``ValidationError`` instead of
+        replacing it: register such a font under a name of its own with
+        ``prawn.font.register(font, name)`` and pass ``font=name``.
+        """
         return self._shape(
-            lambda s: Text(
-                x, y, content, font_family=font_family, size=size, anchor=anchor,
-                baseline=baseline, style=s,
+            lambda s: _with_font(
+                font,
+                lambda family: Text(
+                    x, y, content, font_family=family, size=size, anchor=anchor,
+                    baseline=baseline, style=s,
+                ),
             ),
             fill, stroke, stroke_width, opacity, INHERIT, fill_opacity, stroke_opacity,
         )  # fmt: skip
@@ -448,7 +506,10 @@ class Canvas:
         fill_opacity: float | Inherit = INHERIT,
         stroke_opacity: float | Inherit = INHERIT,
     ) -> RectBatch:
-        """Add N axis-aligned rectangles."""
+        """Add N axis-aligned rectangles.
+
+        Columns broadcast; ``fill``/``stroke`` may be per-item colors.
+        """
         return self._batch(
             lambda s, fc, sc: RectBatch(
                 x=x, y=y, w=w, h=h, style=s, fill_colors=fc, stroke_colors=sc
@@ -481,9 +542,9 @@ class Canvas:
         self,
         x: ColumnInput,
         y: ColumnInput,
-        text: Sequence[str],
+        texts: Sequence[str],
         *,
-        font_family: str = "sans-serif",
+        font: str | Font = "sans-serif",
         size: ColumnInput = 16.0,
         anchor: TextAnchor | str = TextAnchor.START,
         baseline: TextBaseline | str = TextBaseline.ALPHABETIC,
@@ -494,11 +555,18 @@ class Canvas:
         fill_opacity: float | Inherit = INHERIT,
         stroke_opacity: float | Inherit = INHERIT,
     ) -> TextBatch:
-        """Add N text labels (e.g. plot tick labels)."""
+        """Add N text labels (e.g. plot tick labels) in one font.
+
+        ``x``, ``y`` and ``size`` broadcast; ``fill``/``stroke`` may be
+        per-item colors. ``font`` works as in :meth:`text`.
+        """
         return self._batch(
-            lambda s, fc, sc: TextBatch(
-                x=x, y=y, texts=text, font_family=font_family, size=size, anchor=anchor,
-                baseline=baseline, style=s, fill_colors=fc, stroke_colors=sc,
+            lambda s, fc, sc: _with_font(
+                font,
+                lambda family: TextBatch(
+                    x=x, y=y, texts=texts, font_family=family, size=size, anchor=anchor,
+                    baseline=baseline, style=s, fill_colors=fc, stroke_colors=sc,
+                ),
             ),
             fill, stroke, stroke_width, opacity, fill_opacity, stroke_opacity,
         )  # fmt: skip
@@ -509,8 +577,8 @@ class Canvas:
     def group(
         self,
         transform: Affine | None = None,
-        opacity: float = 1.0,
         *,
+        opacity: float = 1.0,
         fill: PaintLike = INHERIT,
         stroke: StrokeLike = INHERIT,
         stroke_width: float | None = None,
