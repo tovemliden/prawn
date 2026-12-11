@@ -405,8 +405,8 @@ declared under `[project.optional-dependencies] dev`.
 
 ### 9.4 CI matrix
 
-- Core: CPython 3.11–3.14 on Linux, macOS and Windows. The reference backend
-  plus all non-native tests.
+- Core: CPython 3.14 and newer (including the free-threaded 3.14t build) on
+  Linux, macOS and Windows. The reference backend plus all non-native tests.
 - `prawn-rs`: Linux x86-64 runners. AVX-512 and AMX tests are skipped with a
   clear reason when the runner lacks those features. A self-hosted or
   dedicated Sapphire Rapids runner is needed for real AMX coverage.
@@ -457,10 +457,12 @@ versioning: removals and breaking changes only in a major version.
 
 ## 12. Open questions
 
-1. **Minimum Python version.** Proposed 3.11, which gives stdlib `tomllib`
-   and faster CPython.
-2. **License.** Not chosen yet. MIT or Apache-2.0 are typical for this kind
-   of library, and Apache-2.0 also covers patents.
+1. ~~**Minimum Python version.**~~ **Decided: 3.14+.** This also gives the
+   officially supported free-threaded build (PEP 779), so the reference and
+   fast-python backends may render tiles on real threads.
+2. **License.** Not chosen yet. Until it is, the repository has no license
+   file and accepts no outside contributions, so the copyright stays with one
+   owner and any license can still be picked.
 3. **Blending space.** sRGB (browser-compatible, proposed) or linear light
    (more physically correct)?
 4. **Reference sub-scanline count *S*.** 16 is proposed. It trades reference
