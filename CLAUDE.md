@@ -17,8 +17,12 @@ uv run ty check                      # type check
 uv run pytest tests/api --update-api # after a deliberate public API change
 ```
 
-After using `--python 3.14t`, run `uv sync --python 3.14` to restore the
-default environment.
+`uv run --python 3.14t` switches the shared `.venv` to the free-threaded
+build, and `uv sync --python 3.14` does *not* switch it back (3.14t satisfies
+"3.14"). Restore it with the explicit interpreter:
+`uv sync --python "$(uv python find cpython-3.14-linux-x86_64-gnu)"`. Better:
+run the free-threaded tests in a separate environment, e.g.
+`UV_PROJECT_ENVIRONMENT=.venv-ft uv run --python 3.14t pytest`.
 
 ## Rules
 
