@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="160" height="96" viewBox="0 0 160 96">
+  <!-- Text batches: axis tick labels (anchor middle and end), per-item colors and sizes. -->
+  <rect data-prawn-background="true" x="0" y="0" width="160" height="96" fill="#ffffff"/>
+  <g data-prawn-batch="line" stroke="#000" stroke-width="1">
+    <line x1="30" y1="60.5" x2="150" y2="60.5"/>
+    <line x1="30.5" y1="4" x2="30.5" y2="60"/>
+  </g>
+  <g data-prawn-batch="text" font-family="sans-serif" text-anchor="middle" fill="#000">
+    <text x="30" y="72" font-size="9">0</text>
+    <text x="60" y="72" font-size="9">0.25</text>
+    <text x="90" y="72" font-size="9">0.5</text>
+    <text x="120" y="72" font-size="9">0.75</text>
+    <text x="150" y="72" font-size="9">1</text>
+  </g>
+  <g data-prawn-batch="text" font-family="sans-serif" text-anchor="end" dominant-baseline="central" fill="#333">
+    <text x="27" y="10" font-size="8">−10</text>
+    <text x="27" y="32" font-size="8">−5</text>
+    <text x="27" y="54" font-size="8">0</text>
+  </g>
+  <g data-prawn-batch="text" font-family="sans-serif">
+    <text x="36" y="20" font-size="12" fill="#d62728">alpha</text>
+    <text x="80" y="34" font-size="14" fill="#2ca02c">beta</text>
+    <text x="110" y="50" font-size="10" fill="#1f77b480">gamma</text>
+  </g>
+  <g data-prawn-batch="text" font-family="sans-serif" fill="#fff" stroke-width="0.6">
+    <text x="8" y="90" font-size="11" stroke="#c00">Red</text>
+    <text x="40" y="90" font-size="11" stroke="#00c">Blue</text>
+    <text x="80" y="90" font-size="11" stroke="#000"></text>
+  </g>
+</svg>

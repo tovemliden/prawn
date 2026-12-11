@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="96" height="64" viewBox="0 0 96 64">
+  <!-- No background: the image stays transparent outside the shapes; translucent paints keep partial alpha. -->
+  <circle cx="24" cy="32" r="20" fill="#e33"/>
+  <circle cx="48" cy="32" r="20" fill="#33e" fill-opacity="0.5"/>
+  <rect x="62.5" y="12.5" width="28" height="40" fill="#0a0" fill-opacity="0.3" stroke="#000" stroke-width="2" stroke-opacity="0.6"/>
+</svg>

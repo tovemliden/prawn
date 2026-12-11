@@ -1,0 +1,9 @@
+# Rendering must warn about the characters the bundled font has no glyph for.
+# (resvg, given only the bundled font, also draws .notdef boxes.)
+expect_warnings = ["MissingGlyphWarning"]
+
+# resvg coverage: tiny-skia's 1x anti-aliasing loses 1.3 % of this scene's ink.
+# Checked against resvg at 16x zoom box-filtered to 1x (a near-exact coverage):
+# prawn is within 0.02 % of it.
+[resvg]
+eps_area = 0.015

@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="96" height="64" viewBox="0 0 96 64">
+  <!-- Zero-size rects, circles and ellipses draw nothing, strokes included (SVG disables their rendering); stroke-width 0 draws no stroke; a zero-length round-capped line draws a dot. -->
+  <rect data-prawn-background="true" x="0" y="0" width="96" height="64" fill="#ffffff"/>
+  <rect x="4" y="4" width="0" height="20" fill="#000"/>
+  <rect x="10" y="4" width="20" height="0" fill="#000"/>
+  <circle cx="40" cy="14" r="0" fill="#000" stroke="#000" stroke-width="4"/>
+  <ellipse cx="56" cy="14" rx="0" ry="8" fill="#000"/>
+  <rect x="70" y="4" width="20" height="20" fill="#c00" stroke="#000" stroke-width="0"/>
+  <line x1="10" y1="40" x2="80" y2="40" stroke="#000" stroke-width="0"/>
+  <polygon points="10,50 10,50 10,50" fill="#000"/>
+  <polygon points="20,50 60,50 40,50" fill="#000"/>
+  <path d="M70 50 Z" fill="#000"/>
+  <line x1="88" y1="56" x2="88" y2="56" stroke="#00c" stroke-width="6" stroke-linecap="round"/>
+</svg>

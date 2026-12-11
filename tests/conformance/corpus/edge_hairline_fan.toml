@@ -1,0 +1,9 @@
+# resvg: where the 1 px lines converge, tiny-skia's supersampling misses
+# coverage; prawn's (68,67) is 160, the exact value; resvg gives 237.
+# resvg coverage: tiny-skia's 1x anti-aliasing loses 8.7 % of this scene's ink.
+# Checked against resvg at 16x zoom box-filtered to 1x (a near-exact coverage):
+# prawn is within 0.7 % of it (the rest is 16x merging overlapping lines,
+# which per-pixel coverage compositing does not).
+[resvg]
+t_max = 96
+eps_area = 0.1

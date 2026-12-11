@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <!-- Single lines: a fan of angles and widths, axis-aligned on and off the pixel grid. -->
+  <rect data-prawn-background="true" x="0" y="0" width="128" height="128" fill="#ffffff"/>
+  <g stroke="#000">
+    <line x1="64" y1="64" x2="124" y2="64" stroke-width="1"/>
+    <line x1="64" y1="64" x2="120" y2="84" stroke-width="1.5"/>
+    <line x1="64" y1="64" x2="110" y2="108" stroke-width="2"/>
+    <line x1="64" y1="64" x2="84" y2="122" stroke-width="3"/>
+    <line x1="64" y1="64" x2="64" y2="124" stroke-width="0.5"/>
+    <line x1="64" y1="64" x2="30" y2="118" stroke-width="4" stroke="#a00"/>
+    <line x1="64" y1="64" x2="6" y2="90" stroke-width="1"/>
+    <line x1="64" y1="64" x2="4" y2="64" stroke-width="0.25"/>
+  </g>
+  <line x1="4" y1="8" x2="60" y2="8" stroke="#00a" stroke-width="1"/>
+  <line x1="4" y1="14.5" x2="60" y2="14.5" stroke="#00a" stroke-width="1"/>
+  <line x1="4.3" y1="21.7" x2="60.6" y2="21.7" stroke="#00a" stroke-width="2.4"/>
+  <line x1="70" y1="4" x2="70" y2="40" stroke="#080" stroke-width="1"/>
+  <line x1="76.5" y1="4" x2="76.5" y2="40" stroke="#080" stroke-width="1"/>
+  <line x1="84" y1="4" x2="120" y2="40" stroke="#080" stroke-width="6" stroke-opacity="0.5"/>
+  <line x1="20" y1="30" x2="40" y2="50" stroke="#808"/>
+</svg>

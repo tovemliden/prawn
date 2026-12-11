@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="96" viewBox="0 0 128 96">
+  <!-- Rounded rects: rx only, ry only, both, radii clamped to half the size. -->
+  <rect data-prawn-background="true" x="0" y="0" width="128" height="96" fill="#ffffff"/>
+  <rect x="4" y="4" width="36" height="24" rx="6" fill="#47a"/>
+  <rect x="46" y="4" width="36" height="24" ry="9" fill="#47a"/>
+  <rect x="88" y="4" width="36" height="24" rx="12" ry="4" fill="#47a"/>
+  <rect x="4" y="36" width="36" height="24" rx="40" ry="40" fill="#a47"/>
+  <rect x="46" y="36" width="36" height="24" rx="5" fill="none" stroke="#000" stroke-width="3"/>
+  <rect x="88" y="36" width="36" height="24" rx="18" ry="2" fill="#7a4" stroke="#222" stroke-width="2"/>
+  <rect x="10.5" y="68.5" width="107" height="20" rx="10" fill="#fd5" stroke="#850" stroke-width="2" stroke-dasharray="6 3"/>
+</svg>

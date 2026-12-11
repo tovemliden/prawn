@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <!-- Self-intersecting paths under both rules: bowtie, a loop wound twice, a curve that crosses itself. -->
+  <rect data-prawn-background="true" x="0" y="0" width="128" height="128" fill="#ffffff"/>
+  <path d="M4 4 L60 40 L60 4 L4 40 Z" fill="#36a"/>
+  <path d="M68 4 L124 40 L124 4 L68 40 Z" fill="#36a" fill-rule="evenodd"/>
+  <g fill="#a63">
+    <path d="M8 48 h48 v32 h-48 z M12 52 h40 v24 h-40 z M8 48 h48 v32 h-48 z"/>
+    <path d="M72 48 h48 v32 h-48 z M76 52 h40 v24 h-40 z M72 48 h48 v32 h-48 z" fill-rule="evenodd"/>
+  </g>
+  <path d="M10 92 C80 160 80 60 10 124 C-20 100 100 80 54 120 Z" fill="#3a6" fill-opacity="0.8"/>
+  <path d="M74 92 C144 160 144 60 74 124 C44 100 164 80 118 120 Z" fill="#3a6" fill-opacity="0.8" fill-rule="evenodd"/>
+</svg>

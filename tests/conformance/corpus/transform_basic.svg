@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <!-- translate, rotate (about the origin and a point), uniform scale; a transform on a shape wraps it in a group. -->
+  <rect data-prawn-background="true" x="0" y="0" width="128" height="128" fill="#ffffff"/>
+  <rect x="0" y="0" width="20" height="12" fill="#c33" transform="translate(8 8)"/>
+  <rect x="0" y="0" width="20" height="12" fill="#3c3" transform="translate(50.5 8.5)"/>
+  <g transform="translate(100 20) rotate(30)">
+    <rect x="-12" y="-6" width="24" height="12" fill="#33c" stroke="#000" stroke-width="1"/>
+  </g>
+  <rect x="20" y="50" width="30" height="10" fill="#c80" transform="rotate(-20 35 55)"/>
+  <g transform="scale(2.5)">
+    <circle cx="36" cy="22" r="6" fill="#0aa" stroke="#000" stroke-width="0.8"/>
+  </g>
+  <g transform="translate(16 92) scale(0.5)">
+    <path d="M0 0 h60 v40 h-60 z" fill="#a0a" stroke="#000" stroke-width="4"/>
+  </g>
+  <g transform="rotate(90 96 100)">
+    <polyline points="80,100 96,84 112,100" fill="none" stroke="#000" stroke-width="4"/>
+  </g>
+</svg>

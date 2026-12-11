@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="96" viewBox="0 0 128 96">
+  <!-- Path line commands M L H V Z, absolute and relative, implicit repeats, no separators. -->
+  <rect data-prawn-background="true" x="0" y="0" width="128" height="96" fill="#ffffff"/>
+  <path d="M6 6 L40 6 L40 40 Z" fill="#46c"/>
+  <path d="m48 6 h34 v34 h-34 z" fill="#c64" stroke="#000" stroke-width="2"/>
+  <path d="M90 6H122V40H90Z m8 8 h16 v18 h-16 z" fill="#6c4" fill-rule="evenodd"/>
+  <path d="M6 50 l10 20 10-20 10 20 10-20 10 20" fill="none" stroke="#222" stroke-width="3"/>
+  <path d="M70,50L120,50,120,90,70,90zM80,60V80H110V60Z" fill="#aaf" stroke="#00a" stroke-width="1.5"/>
+  <path d="M6-1e1 L4e1 6e1 l.5.5.5-.5" fill="none" stroke="#a0a" stroke-width="1"/>
+</svg>

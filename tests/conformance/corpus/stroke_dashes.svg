@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <!-- Dash arrays: even and odd lengths (odd repeats), zero-length dashes with round caps (dots), positive and negative offsets. -->
+  <rect data-prawn-background="true" x="0" y="0" width="128" height="128" fill="#ffffff"/>
+  <g stroke="#000" stroke-width="3" fill="none">
+    <line x1="8" y1="8" x2="120" y2="8" stroke-dasharray="10 5"/>
+    <line x1="8" y1="18" x2="120" y2="18" stroke-dasharray="10 5" stroke-dashoffset="5"/>
+    <line x1="8" y1="28" x2="120" y2="28" stroke-dasharray="10 5" stroke-dashoffset="-3"/>
+    <line x1="8" y1="38" x2="120" y2="38" stroke-dasharray="10 4 2"/>
+    <line x1="8" y1="48" x2="118" y2="48" stroke-dasharray="0 8" stroke-linecap="round"/>
+    <line x1="8" y1="58" x2="118" y2="58" stroke-dasharray="0 8" stroke-linecap="square"/>
+    <line x1="8" y1="68" x2="120" y2="68" stroke-dasharray="12 3 3 3" stroke-dashoffset="31.5" stroke-linecap="butt"/>
+    <line x1="8" y1="78" x2="120" y2="78" stroke-dasharray="0.5 0.5"/>
+    <line x1="8" y1="88" x2="120" y2="88" stroke-dasharray="200 1"/>
+  </g>
+  <polyline points="8,124 30,98 52,124 74,98 96,124 118,98" fill="none" stroke="#c30" stroke-width="4" stroke-dasharray="9 4" stroke-linejoin="round"/>
+</svg>

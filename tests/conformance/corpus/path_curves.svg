@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="160" height="128" viewBox="0 0 160 128">
+  <!-- Cubic and quadratic curves with smooth variants S and T, absolute and relative (C, c, S, s, Q, q, T, t). -->
+  <rect data-prawn-background="true" x="0" y="0" width="160" height="128" fill="#ffffff"/>
+  <path d="M8 56 C8 8 72 8 72 56 Z" fill="#fa6" stroke="#a40" stroke-width="2"/>
+  <path d="M84 56 c0-48 64-48 64 0 s-64 48-64 0" fill="#6af" stroke="#04a" stroke-width="2"/>
+  <path d="M8 120 Q40 64 72 120 T136 120" fill="none" stroke="#2a2" stroke-width="4"/>
+  <path d="M8 92 q16-24 32 0 t32 0 t32 0 t32 0" fill="none" stroke="#a2a" stroke-width="1.5"/>
+  <path d="M100 70 C150 70 100 104 126 104 S152 112 152 94" fill="none" stroke="#000" stroke-width="3" stroke-linecap="round"/>
+  <path d="M20 70 C60 110 0 110 40 70 Z" fill="#cc4" fill-opacity="0.8"/>
+</svg>

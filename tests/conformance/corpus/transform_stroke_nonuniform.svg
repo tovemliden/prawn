@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="160" height="128" viewBox="0 0 160 128">
+  <!-- Strokes under non-uniform scale and skew: the pen is transformed, so widths vary with direction. -->
+  <rect data-prawn-background="true" x="0" y="0" width="160" height="128" fill="#ffffff"/>
+  <g transform="scale(4 1)">
+    <circle cx="10" cy="24" r="16" fill="none" stroke="#048" stroke-width="2"/>
+  </g>
+  <g transform="scale(1 3)">
+    <rect x="70" y="3" width="30" height="12" fill="#fe9" stroke="#840" stroke-width="2"/>
+  </g>
+  <g transform="skewX(30)">
+    <rect x="80" y="10" width="30" height="40" fill="none" stroke="#a00" stroke-width="3"/>
+  </g>
+  <g transform="matrix(2 0.5 0 0.5 0 0)">
+    <polyline points="4,150 20,130 36,170" fill="none" stroke="#080" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+    <line x1="44" y1="140" x2="70" y2="140" stroke="#000" stroke-width="6" stroke-linecap="square"/>
+  </g>
+  <g transform="skewY(-20) scale(1 0.5)">
+    <line x1="10" y1="230" x2="60" y2="230" stroke="#609" stroke-width="10" stroke-dasharray="6 4"/>
+  </g>
+</svg>

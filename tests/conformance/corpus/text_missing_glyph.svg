@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="48" viewBox="0 0 128 48">
+  <!-- Characters the bundled font lacks (CJK, an emoji) are drawn as .notdef boxes, with a MissingGlyphWarning. -->
+  <rect data-prawn-background="true" x="0" y="0" width="128" height="48" fill="#ffffff"/>
+  <text x="6" y="32" font-size="24" fill="#000">a中b😀c</text>
+</svg>

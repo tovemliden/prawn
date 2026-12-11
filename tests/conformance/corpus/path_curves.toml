@@ -1,0 +1,4 @@
+# resvg: a few pixels where curves cross themselves or meet a round cap
+# differ by up to ~80/255 (supersampled vs exact coverage).
+[resvg]
+t_max = 96

@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <!-- Subpixel shapes: coverage is the exact area, so a 0.1 px square is a faint pixel; hairlines; tiny circles straddling pixel corners. -->
+  <rect data-prawn-background="true" x="0" y="0" width="64" height="64" fill="#ffffff"/>
+  <rect x="2.45" y="2.45" width="0.1" height="0.1" fill="#000"/>
+  <rect x="5.9" y="2.2" width="0.2" height="0.6" fill="#000"/>
+  <rect x="9.25" y="2.25" width="0.5" height="0.5" fill="#000"/>
+  <rect x="11.5" y="1.5" width="1" height="1" fill="#000"/>
+  <rect x="15.75" y="1.75" width="2.5" height="0.5" fill="#000"/>
+  <circle cx="22" cy="2" r="0.3" fill="#000"/>
+  <circle cx="26.5" cy="2.5" r="0.3" fill="#000"/>
+  <circle cx="31" cy="2" r="0.9" fill="#000"/>
+  <g stroke="#000">
+    <line x1="2" y1="8.5" x2="62" y2="8.5" stroke-width="0.1"/>
+    <line x1="2" y1="12" x2="62" y2="12" stroke-width="0.25"/>
+    <line x1="2" y1="16" x2="62" y2="19" stroke-width="0.2"/>
+    <line x1="2" y1="24" x2="62" y2="64" stroke-width="0.4"/>
+    <line x1="40.5" y1="20" x2="40.5" y2="40" stroke-width="0.05"/>
+  </g>
+  <polygon points="44,24 60,24.3 44,24.6" fill="#c00"/>
+  <path d="M44 32 l16 0.25 l-16 0.25 z M44 36 l16 0.1 l-16 0.1 z" fill="#00c"/>
+  <circle cx="54" cy="52" r="0.05" fill="#000"/>
+  <circle cx="20" cy="52" r="6" fill="none" stroke="#080" stroke-width="0.3"/>
+</svg>

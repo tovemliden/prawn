@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="160" height="96" viewBox="0 0 160 96">
+  <!-- Left: group opacity (one layer, overlaps uniform). Right: the same opacity on each shape (overlaps darker). -->
+  <rect data-prawn-background="true" x="0" y="0" width="160" height="96" fill="#ffffff"/>
+  <g opacity="0.5">
+    <circle cx="30" cy="36" r="24" fill="#d22"/>
+    <circle cx="50" cy="36" r="24" fill="#22d"/>
+    <rect x="16" y="52" width="48" height="24" fill="#2a2"/>
+  </g>
+  <g>
+    <circle cx="110" cy="36" r="24" fill="#d22" opacity="0.5"/>
+    <circle cx="130" cy="36" r="24" fill="#22d" opacity="0.5"/>
+    <rect x="96" y="52" width="48" height="24" fill="#2a2" opacity="0.5"/>
+  </g>
+  <g opacity="0.5"><rect x="70" y="80" width="20" height="12" fill="#000"/></g>
+</svg>

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="96" viewBox="0 0 128 96">
+  <!-- Polygons: triangle, concave shape, many-sided, stroked, thin sliver. -->
+  <rect data-prawn-background="true" x="0" y="0" width="128" height="96" fill="#ffffff"/>
+  <polygon points="6,40 24,4 42,40" fill="#e63"/>
+  <polygon points="50,4 90,4 90,40 70,20 50,40" fill="#3be" stroke="#035" stroke-width="2"/>
+  <polygon points="110,4 121.4,12.3 117,25.7 103,25.7 98.6,12.3" fill="#ec3" stroke="#000" stroke-width="1"/>
+  <polygon points="6,50 122,52 6,54" fill="#000"/>
+  <polygon points="10,60 60,62 64,92 30,88 12,94" fill="#5a5" fill-opacity="0.5" stroke="#030" stroke-width="3" stroke-linejoin="bevel"/>
+  <polygon points="80,60 120,60 120,92 80,92" fill="none" stroke="#924" stroke-width="6" stroke-linejoin="round"/>
+</svg>

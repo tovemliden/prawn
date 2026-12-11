@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="96" viewBox="0 0 128 96">
+  <!-- Butt, round and square caps on lines, open paths, curves; thin guide lines mark the true endpoints. -->
+  <rect data-prawn-background="true" x="0" y="0" width="128" height="96" fill="#ffffff"/>
+  <g stroke="#468" stroke-width="10">
+    <line x1="20" y1="14" x2="60" y2="14" stroke-linecap="butt"/>
+    <line x1="20" y1="34" x2="60" y2="34" stroke-linecap="round"/>
+    <line x1="20" y1="54" x2="60" y2="54" stroke-linecap="square"/>
+  </g>
+  <g stroke="#c40" stroke-width="7" fill="none">
+    <path d="M76 8 L116 30" stroke-linecap="butt"/>
+    <path d="M76 30 Q96 70 116 40" stroke-linecap="round"/>
+    <path d="M76 60 L96 60 L116 80" stroke-linecap="square"/>
+  </g>
+  <g stroke="#000" stroke-width="0.5">
+    <line x1="20" y1="4" x2="20" y2="64"/>
+    <line x1="60" y1="4" x2="60" y2="64"/>
+  </g>
+  <line x1="10" y1="80" x2="60" y2="88" stroke="#000" stroke-width="3" stroke-linecap="round" stroke-opacity="0.5"/>
+</svg>

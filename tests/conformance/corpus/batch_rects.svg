@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="96" viewBox="0 0 128 96">
+  <!-- Rect batches: shared fill, per-item fills (a bar chart), fill and stroke, stroked frames. -->
+  <rect data-prawn-background="true" x="0" y="0" width="128" height="96" fill="#ffffff"/>
+  <g data-prawn-batch="rect" fill="#58b">
+    <rect x="4" y="4" width="10" height="10"/>
+    <rect x="16.5" y="4.5" width="10" height="10"/>
+    <rect x="29.3" y="4.7" width="9.4" height="9.4"/>
+    <rect x="41" y="4" width="0.5" height="10"/>
+    <rect x="44" y="4" width="10" height="0.3"/>
+  </g>
+  <g data-prawn-batch="rect">
+    <rect x="60" y="40" width="8" height="10" fill="#d62728"/>
+    <rect x="70" y="25" width="8" height="25" fill="#ff7f0e"/>
+    <rect x="80" y="12" width="8" height="38" fill="#2ca02c"/>
+    <rect x="90" y="30" width="8" height="20" fill="#1f77b4"/>
+    <rect x="100" y="5" width="8" height="45" fill="#9467bd"/>
+    <rect x="110" y="18" width="8" height="32" fill="#8c564b80"/>
+  </g>
+  <g data-prawn-batch="rect" fill="#fe8" stroke="#000" stroke-width="2">
+    <rect x="6" y="22" width="20" height="14"/>
+    <rect x="30.5" y="22.5" width="20" height="14"/>
+  </g>
+  <g data-prawn-batch="rect" fill="none" stroke-width="4">
+    <rect x="8" y="58" width="30" height="30" stroke="#c00"/>
+    <rect x="46" y="58" width="30" height="30" stroke="#0a0"/>
+    <rect x="84" y="58" width="30" height="30" stroke="#00c8"/>
+  </g>
+</svg>

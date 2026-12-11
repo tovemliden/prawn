@@ -1,0 +1,9 @@
+# resvg: the 0.6 px outlines of the white labels are anti-aliased
+# approximately by tiny-skia, so it draws them lighter than their exact area.
+# resvg coverage: tiny-skia's 1x anti-aliasing loses 3.8 % of this scene's ink.
+# Checked against resvg at 16x zoom box-filtered to 1x (a near-exact coverage):
+# prawn is within 0.5 % of it (prawn's text is slightly light: glyph curves are
+# flattened to inscribed chords).
+[resvg]
+t_max = 96
+eps_area = 0.045

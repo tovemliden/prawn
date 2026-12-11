@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="160" height="128" viewBox="0 0 160 128">
+  <!-- Text under rotation, skew and non-uniform scale (outlines are transformed, no hinting). -->
+  <rect data-prawn-background="true" x="0" y="0" width="160" height="128" fill="#ffffff"/>
+  <g transform="rotate(-30 40 60)">
+    <text x="10" y="60" font-size="16" fill="#036">Rotated</text>
+  </g>
+  <g transform="skewX(-20)">
+    <text x="100" y="30" font-size="18" fill="#600">Skew</text>
+  </g>
+  <g transform="scale(2.2 1)">
+    <text x="36" y="70" font-size="14" fill="#060">Wide</text>
+  </g>
+  <g transform="translate(150 80) rotate(90)">
+    <text x="0" y="0" font-size="12" fill="#000">90°</text>
+  </g>
+  <text x="8" y="120" font-size="20" fill="#000" transform="translate(0.5 0.25)">Shift</text>
+</svg>

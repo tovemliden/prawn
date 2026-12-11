@@ -1,0 +1,4 @@
+# resvg 0.51 knows only the SVG 1.1 names text-before-edge / text-after-edge
+# and draws the SVG 2 values text-top / text-bottom on the alphabetic baseline.
+[resvg]
+skip = "resvg treats dominant-baseline text-top/text-bottom as alphabetic (SVG 1.1 names only)"

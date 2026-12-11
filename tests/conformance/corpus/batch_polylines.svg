@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="96" viewBox="0 0 128 96">
+  <!-- Polyline batches (stroke only, so the Polylines op applies): line chart series with each join. -->
+  <rect data-prawn-background="true" x="0" y="0" width="128" height="96" fill="#ffffff"/>
+  <g data-prawn-batch="polyline" fill="none" stroke-width="3">
+    <polyline points="4,40 20,10 36,30 52,6 68,36 84,20 100,28 124,8" stroke="#1f77b4"/>
+    <polyline points="4,30 20,34 36,14 52,24 68,12 84,38 100,16 124,24" stroke="#ff7f0e"/>
+  </g>
+  <g data-prawn-batch="polyline" fill="none" stroke="#000" stroke-width="5" stroke-linejoin="round" stroke-linecap="round">
+    <polyline points="8,80 20,52 32,80"/>
+    <polyline points="40,80 52,52 64,80"/>
+  </g>
+  <g data-prawn-batch="polyline" fill="none" stroke="#a03" stroke-width="5" stroke-linejoin="bevel" stroke-linecap="square">
+    <polyline points="76,80 88,52 100,80 112,52"/>
+    <polyline points="118,56"/>
+  </g>
+  <g data-prawn-batch="polyline" fill="none" stroke="#000" stroke-width="1" stroke-miterlimit="10">
+    <polyline points="72,90 120,88 72,86"/>
+  </g>
+</svg>

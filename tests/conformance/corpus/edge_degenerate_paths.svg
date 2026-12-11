@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="96" height="64" viewBox="0 0 96 64">
+  <!-- Degenerate paths: single moves, repeated points, collinear back-tracking, a closepath right after a move, zero-area loops. -->
+  <rect data-prawn-background="true" x="0" y="0" width="96" height="64" fill="#ffffff"/>
+  <path d="M10 10" fill="#000" stroke="#000" stroke-width="4"/>
+  <path d="M20 10 M30 10 M40 10 L60 10 L60 30 Z" fill="#9c9" stroke="#060" stroke-width="2"/>
+  <path d="M70 10 L90 10 L90 10 L90 30 L70 30 L70 30 Z" fill="#99c" stroke="#006" stroke-width="2"/>
+  <path d="M10 40 L50 40 L30 40 L50 40" fill="#000" stroke="#c00" stroke-width="3" stroke-linejoin="miter"/>
+  <path d="M60 40 L80 60 L60 60 L80 40 Z" fill="#c90" fill-rule="evenodd"/>
+  <path d="M10 56 C10 56 10 56 10 56 Q20 56 20 56" fill="none" stroke="#000" stroke-width="3" stroke-linecap="round"/>
+</svg>

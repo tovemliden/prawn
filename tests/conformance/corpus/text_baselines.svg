@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="168" height="64" viewBox="0 0 168 64">
+  <!-- dominant-baseline values against a horizontal guide at y = 32: alphabetic, middle, central, hanging. -->
+  <rect data-prawn-background="true" x="0" y="0" width="168" height="64" fill="#ffffff"/>
+  <line x1="0" y1="32" x2="168" y2="32" stroke="#f00" stroke-width="0.5"/>
+  <g fill="#000">
+    <text font-size="14" x="4" y="32" dominant-baseline="alphabetic">Hxg</text>
+    <text font-size="14" x="44" y="32" dominant-baseline="middle">Hxg</text>
+    <text font-size="14" x="84" y="32" dominant-baseline="central">Hxg</text>
+    <text font-size="14" x="124" y="32" dominant-baseline="hanging">Hxg</text>
+  </g>
+</svg>

@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="100.5" height="60.25" viewBox="-10 -10 50 30">
+  <!-- A viewBox scaled 2x with an offset origin and a fractional canvas size: the last column and row are partly covered. -->
+  <rect data-prawn-background="true" x="-10" y="-10" width="50" height="30" fill="#ddeeff"/>
+  <circle cx="0" cy="0" r="8" fill="#c00"/>
+  <rect x="20" y="0" width="16" height="16" fill="#0a0" stroke="#000" stroke-width="1"/>
+  <line x1="-10" y1="18" x2="40" y2="18" stroke="#00f" stroke-width="0.5"/>
+</svg>

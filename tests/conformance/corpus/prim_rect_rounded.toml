@@ -1,0 +1,4 @@
+# resvg: dash-end pixels along the rounded corners of the dashed rect
+# (arc-length measurement) and AA of thin corner slivers.
+[resvg]
+t_max = 96

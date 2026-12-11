@@ -1,0 +1,8 @@
+# resvg: dash positions along the circles drift by about 0.5 px towards the
+# end of the circumference; prawn is within 0.1 px of the exact arc length
+# (checked pixel by pixel against an analytic dash coverage). Since circle
+# stroke centerlines are length-balanced (every chord as long as its arc),
+# prawn agrees with resvg at 16x zoom, box-filtered to 1x, within 13.5/255
+# (mean 0.11/255), but differs from resvg at 1x by up to 163 at dash ends.
+[resvg]
+t_max = 168

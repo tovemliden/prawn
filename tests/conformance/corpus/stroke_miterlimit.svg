@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="160" height="96" viewBox="0 0 160 96">
+  <!-- The same angles under different miter limits: the miter is kept below the limit and beveled above it. -->
+  <rect data-prawn-background="true" x="0" y="0" width="160" height="96" fill="#ffffff"/>
+  <g fill="none" stroke="#333" stroke-width="5" stroke-linejoin="miter">
+    <polyline points="6,40 18,10 30,40" stroke-miterlimit="1"/>
+    <polyline points="44,40 56,10 68,40" stroke-miterlimit="2"/>
+    <polyline points="82,40 94,10 106,40" stroke-miterlimit="2.7"/>
+    <polyline points="120,40 132,10 144,40" stroke-miterlimit="4"/>
+    <polyline points="6,90 26,60 46,90" stroke-miterlimit="1.9"/>
+    <polyline points="60,90 80,60 100,90" stroke-miterlimit="1.8"/>
+  </g>
+  <path d="M110 92 L154 76 L110 60" fill="none" stroke="#a20" stroke-width="3" stroke-miterlimit="10"/>
+  <path d="M110 70 L150 66 L110 62" fill="none" stroke="#02a" stroke-width="2" stroke-miterlimit="100"/>
+</svg>

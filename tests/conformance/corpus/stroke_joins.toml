@@ -1,0 +1,4 @@
+# resvg: tiny-skia drops the sub-pixel tip of the sharp 1 px miter at 1x
+# (it draws it at 8x); prawn's coverage is the exact area.
+[resvg]
+t_max = 128

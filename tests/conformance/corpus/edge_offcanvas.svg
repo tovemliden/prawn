@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="96" height="64" viewBox="0 0 96 64">
+  <!-- Shapes partly or entirely off the canvas, on every side, with negative coordinates. -->
+  <rect data-prawn-background="true" x="0" y="0" width="96" height="64" fill="#ffffff"/>
+  <circle cx="0" cy="0" r="20" fill="#c33"/>
+  <circle cx="96" cy="64" r="20" fill="#33c" stroke="#000" stroke-width="4"/>
+  <rect x="-30" y="40" width="40" height="10" fill="#3a3"/>
+  <rect x="80.5" y="-5.5" width="40" height="20" fill="#aa3"/>
+  <polygon points="-20,30 40,-20 60,90" fill="#80f" fill-opacity="0.4"/>
+  <line x1="-50" y1="60" x2="150" y2="10" stroke="#000" stroke-width="3"/>
+  <circle cx="-30" cy="30" r="10" fill="#000"/>
+  <rect x="100" y="0" width="10" height="10" fill="#000"/>
+  <rect x="0" y="70" width="10" height="10" fill="#000"/>
+  <path d="M-10 -10 L-5 -10 L-5 100 L-10 100 Z" fill="#000"/>
+</svg>

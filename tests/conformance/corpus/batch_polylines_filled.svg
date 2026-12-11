@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="96" viewBox="0 0 128 96">
+  <!-- A polyline batch with a fill (SVG default black fill and an explicit one): always lowered as FillPolygons. -->
+  <rect data-prawn-background="true" x="0" y="0" width="128" height="96" fill="#ffffff"/>
+  <g data-prawn-batch="polyline" fill="#7b7" stroke="#030" stroke-width="2">
+    <polyline points="4,44 24,4 44,44"/>
+    <polyline points="50,44 60,8 70,44 80,8 90,44"/>
+  </g>
+  <g data-prawn-batch="polyline">
+    <polyline points="8,90 30,54 52,90" fill="#e44"/>
+    <polyline points="60,90 82,54 104,90 60,60" fill="#44e"/>
+  </g>
+</svg>

@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="96" viewBox="0 0 128 96">
+  <!-- Nested contours: same orientation (nonzero fills the hole, evenodd does not) and opposite orientation (both leave a hole). -->
+  <rect data-prawn-background="true" x="0" y="0" width="128" height="96" fill="#ffffff"/>
+  <g fill="#555">
+    <path d="M4 4 h40 v40 h-40 z M14 14 h20 v20 h-20 z"/>
+    <path d="M48 4 h40 v40 h-40 z M58 14 h20 v20 h-20 z" fill-rule="evenodd"/>
+    <path d="M92 4 h32 v40 h-32 z M102 14 v20 h12 v-20 z"/>
+  </g>
+  <g fill="#09c" fill-rule="evenodd">
+    <path d="M4 52 h120 v40 h-120 z M14 58 h100 v28 h-100 z M24 64 h80 v16 h-80 z M34 68 h60 v8 h-60 z"/>
+  </g>
+  <circle cx="64" cy="72" r="3" fill="#c00"/>
+</svg>

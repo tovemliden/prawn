@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="160" height="64" viewBox="0 0 160 64">
+  <!-- opacity on a shape with fill and stroke is a layer (the stroke hides the fill under it); fill-/stroke-opacity are not. -->
+  <rect data-prawn-background="true" x="0" y="0" width="160" height="64" fill="#ffffff"/>
+  <path d="M0 32 H160" stroke="#000" stroke-width="2"/>
+  <circle cx="28" cy="32" r="20" fill="#fc0" stroke="#06c" stroke-width="10" opacity="0.5"/>
+  <circle cx="80" cy="32" r="20" fill="#fc0" stroke="#06c" stroke-width="10" fill-opacity="0.5" stroke-opacity="0.5"/>
+  <circle cx="132" cy="32" r="20" fill="#fc0" stroke="#06c" stroke-width="10" fill-opacity="0.8" stroke-opacity="0.6" opacity="0.7"/>
+</svg>

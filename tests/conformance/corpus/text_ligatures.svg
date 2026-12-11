@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="192" height="80" viewBox="0 0 192 80">
+  <!-- Standard ligatures fi, fl, ffi in words; a space prevents one. -->
+  <rect data-prawn-background="true" x="0" y="0" width="192" height="80" fill="#ffffff"/>
+  <text x="6" y="32" font-size="28" fill="#000">fi fl ffi office</text>
+  <text x="6" y="68" font-size="28" fill="#600">f i  waffle flag</text>
+</svg>

@@ -1,0 +1,5 @@
+# resvg: 1 px rings are anti-aliased approximately by tiny-skia (supersampling).
+# Checked: prawn's (27,72) is 148, the exact two-ring value; resvg gives 15.
+[resvg]
+t_max = 140
+p_budget = 0.03

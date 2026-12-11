@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="64" viewBox="0 0 128 64">
+  <!-- A pentagram: nonzero fills the center, evenodd leaves it empty. -->
+  <rect data-prawn-background="true" x="0" y="0" width="128" height="64" fill="#ffffff"/>
+  <polygon points="32,4 50.8,58 3.6,24.6 60.4,24.6 13.2,58" fill="#c22" fill-rule="nonzero" stroke="#000" stroke-width="1"/>
+  <polygon points="96,4 114.8,58 67.6,24.6 124.4,24.6 77.2,58" fill="#c22" fill-rule="evenodd" stroke="#000" stroke-width="1"/>
+</svg>

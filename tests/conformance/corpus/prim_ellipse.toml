@@ -1,0 +1,6 @@
+# resvg: dash positions along the dashed ellipse drift by a few tenths of a
+# pixel (arc-length measurement), so single dash-end pixels differ a lot
+# (up to 156). Against resvg at 16x zoom, box-filtered to 1x, prawn is
+# within 9.6/255 (mean 0.10/255).
+[resvg]
+t_max = 160

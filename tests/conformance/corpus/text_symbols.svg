@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="192" height="80" viewBox="0 0 192 80">
+  <!-- Digits, punctuation and common symbols: math, sub- and superscripts, units (the bundled font has no arrows or ≤ ≥ ∞ ∑ √). -->
+  <rect data-prawn-background="true" x="0" y="0" width="192" height="80" fill="#ffffff"/>
+  <text x="6" y="22" font-size="16" fill="#000">0123456789 +−×÷=±</text>
+  <text x="6" y="46" font-size="16" fill="#000">‰ ′ ″ ½ ⅓ ¼ x² H₂O № ™</text>
+  <text x="6" y="70" font-size="16" fill="#000">25 °C, 3 µm, 5 €, 100 %</text>
+</svg>

@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="160" height="128" viewBox="0 0 160 128">
+  <!-- Elliptical arcs: all four flag combinations (radii larger than half the chord, so both flags matter): small below, small above, large below, large above; rotation, radii too small (scaled up), zero radius (a line). -->
+  <rect data-prawn-background="true" x="0" y="0" width="160" height="128" fill="#ffffff"/>
+  <g fill="none" stroke-width="2">
+    <path d="M8 28 A20 12 0 0 0 38 28" stroke="#c00"/>
+    <path d="M46 28 A20 12 0 0 1 76 28" stroke="#0a0"/>
+    <path d="M84 28 A20 12 0 1 0 114 28" stroke="#00c"/>
+    <path d="M122 28 A20 12 0 1 1 152 28" stroke="#a0a"/>
+  </g>
+  <path d="M20 90 a24 12 30 1 1 40 20 z" fill="#fc8" stroke="#000" stroke-width="1.5"/>
+  <path d="M80 80 A2 2 0 0 1 120 80" fill="none" stroke="#048" stroke-width="3"/>
+  <path d="M80 110 A0 10 0 0 1 120 120" fill="none" stroke="#840" stroke-width="3"/>
+  <path d="M130 100a12 12 0 1 0 24 0a12 12 0 1 0-24 0" fill="#7c7" stroke="#252" stroke-width="1"/>
+  <path d="M8 120 a6 4 0 00 12 0 a6 4 0 1112 0" fill="none" stroke="#555" stroke-width="1"/>
+</svg>

@@ -1,0 +1,5 @@
+# resvg coverage: tiny-skia's 1x anti-aliasing loses 7.8 % of this scene's ink.
+# Checked against resvg at 16x zoom box-filtered to 1x (a near-exact coverage):
+# prawn is within 0.1 % of it.
+[resvg]
+eps_area = 0.09

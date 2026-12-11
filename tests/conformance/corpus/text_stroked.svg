@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="192" height="96" viewBox="0 0 192 96">
+  <!-- Stroked text: fill plus stroke, stroke only, dashed outline, translucent with opacity (a layer). -->
+  <rect data-prawn-background="true" x="0" y="0" width="192" height="96" fill="#ffffff"/>
+  <text x="6" y="36" font-size="36" fill="#fd0" stroke="#000" stroke-width="1.5">Bold?</text>
+  <text x="110" y="36" font-size="36" fill="none" stroke="#c00" stroke-width="1" stroke-linejoin="round">Ox</text>
+  <text x="6" y="84" font-size="40" fill="none" stroke="#06c" stroke-width="1" stroke-dasharray="3 2">Dash</text>
+  <text x="110" y="84" font-size="36" fill="#0a0" stroke="#000" stroke-width="1.2" opacity="0.5">Op</text>
+</svg>

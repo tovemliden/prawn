@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="192" height="96" viewBox="0 0 192 96">
+  <!-- Small sizes where unhinted anti-aliased glyphs are fractions of pixels, and a fractional origin. -->
+  <rect data-prawn-background="true" x="0" y="0" width="192" height="96" fill="#ffffff"/>
+  <text x="4" y="10" font-size="6" fill="#000">The quick brown fox jumps over the lazy dog 0123456789</text>
+  <text x="4" y="22" font-size="8" fill="#000">The quick brown fox jumps over the lazy dog</text>
+  <text x="4.5" y="36.5" font-size="10" fill="#000">The quick brown fox jumps over</text>
+  <text x="4.3" y="52.7" font-size="12.5" fill="#000">The quick brown fox jumps</text>
+  <text x="4" y="76" font-size="20" fill="#000">Quick fox 2.75</text>
+  <text x="4" y="92" font-size="0" fill="#000">invisible</text>
+</svg>

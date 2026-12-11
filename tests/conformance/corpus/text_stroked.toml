@@ -1,0 +1,9 @@
+# resvg: dashes along glyph outlines drift with arc length, and thin
+# outlines are anti-aliased approximately by tiny-skia.
+# resvg coverage: tiny-skia's 1x anti-aliasing loses 3.2 % of this scene's ink.
+# Checked against resvg at 16x zoom box-filtered to 1x (a near-exact coverage):
+# prawn is within 0.16 % of it.
+[resvg]
+t_max = 192
+p_budget = 0.05
+eps_area = 0.038

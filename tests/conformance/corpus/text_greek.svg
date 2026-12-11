@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="192" height="80" viewBox="0 0 192 80">
+  <!-- Greek capitals and lower case with tonos, and a formula in a mixed run. -->
+  <rect data-prawn-background="true" x="0" y="0" width="192" height="80" fill="#ffffff"/>
+  <text x="6" y="24" font-size="18" fill="#000">ΑΒΓΔΕ ΘΛΞΠΣΦΨΩ</text>
+  <text x="6" y="48" font-size="16" fill="#000">λόγος αβγδεζηθ ώ</text>
+  <text x="6" y="70" font-size="14" fill="#036">Δt = 3.2 ms, σ = 0.5</text>
+</svg>

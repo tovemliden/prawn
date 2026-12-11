@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="192" height="96" viewBox="0 0 192 96">
+  <!-- Kerning pairs at a large size: AV, To, Wa, LT, Yo; the gray copy with spaces shows unkerned glyph positions. -->
+  <rect data-prawn-background="true" x="0" y="0" width="192" height="96" fill="#ffffff"/>
+  <text x="4" y="40" font-size="32" fill="#000">AVTo WaLT</text>
+  <text x="6" y="84" font-size="36" fill="#000">Yo P. r,</text>
+  <text x="120" y="84" font-size="36" fill="#888">A V</text>
+</svg>

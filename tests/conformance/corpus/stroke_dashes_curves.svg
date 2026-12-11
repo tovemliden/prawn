@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <!-- Dashes along closed shapes (a dash crossing the start joins up), circles, curves and arcs. -->
+  <rect data-prawn-background="true" x="0" y="0" width="128" height="128" fill="#ffffff"/>
+  <circle cx="32" cy="32" r="24" fill="#eef" stroke="#22a" stroke-width="4" stroke-dasharray="15 6"/>
+  <rect x="68" y="8" width="52" height="48" fill="none" stroke="#a22" stroke-width="4" stroke-dasharray="20 6" stroke-dashoffset="10" stroke-linejoin="round"/>
+  <path d="M8 120 C40 60 88 140 120 72" fill="none" stroke="#2a2" stroke-width="3" stroke-dasharray="6 3" stroke-linecap="round"/>
+  <path d="M20 80 A30 14 0 1 1 80 80" fill="none" stroke="#000" stroke-width="2" stroke-dasharray="2 2"/>
+  <ellipse cx="96" cy="104" rx="22" ry="14" fill="none" stroke="#a0a" stroke-width="2.5" stroke-dasharray="3 1 1 1" stroke-dashoffset="-7"/>
+</svg>

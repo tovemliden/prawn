@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="160" height="96" viewBox="0 0 160 96">
+  <!-- text-anchor start, middle and end against a vertical guide at x = 80. -->
+  <rect data-prawn-background="true" x="0" y="0" width="160" height="96" fill="#ffffff"/>
+  <line x1="80" y1="0" x2="80" y2="96" stroke="#f00" stroke-width="0.5"/>
+  <text x="80" y="24" font-size="16" text-anchor="start" fill="#000">start</text>
+  <text x="80" y="52" font-size="16" text-anchor="middle" fill="#000">middle</text>
+  <text x="80" y="80" font-size="16" text-anchor="end" fill="#000">end</text>
+</svg>

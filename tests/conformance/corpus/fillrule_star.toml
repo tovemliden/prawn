@@ -1,0 +1,9 @@
+# resvg: tiny-skia drops the sub-pixel part of the 1 px miter tips at 1x
+# (it draws them at 8x). prawn's tip coverage matches the exact area.
+# resvg coverage: tiny-skia's 1x anti-aliasing loses 3.0 % of this scene's ink.
+# Checked against resvg at 16x zoom box-filtered to 1x (a near-exact coverage):
+# prawn is within 0.13 % of it.
+[resvg]
+t_max = 128
+p_budget = 0.03
+eps_area = 0.035

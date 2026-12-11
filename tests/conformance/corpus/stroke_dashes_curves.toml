@@ -1,0 +1,7 @@
+# resvg: dash positions along circles, ellipses and curves drift by a few
+# tenths of a pixel (arc-length measurement differs from prawn's): up to
+# 148 at single dash-end pixels. Against resvg at 16x zoom, box-filtered
+# to 1x, prawn's mean difference is 0.16/255; the largest (45) is the open
+# question whether a dash crossing the start of a closed shape joins up.
+[resvg]
+t_max = 152
