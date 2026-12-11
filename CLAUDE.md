@@ -10,19 +10,18 @@ doc in the same change and say why.
 uv sync                              # dev environment (Python 3.14)
 uv run pytest                        # all tests
 uv run pytest tests/unit/<area>      # one area
-uv run --python 3.14t pytest         # free-threaded build; must pass too
+UV_PROJECT_ENVIRONMENT=.venv-ft uv run --python 3.14t pytest  # free-threaded; must pass
 uv run ruff check <paths>            # lint
 uv run ruff format <paths>           # format
 uv run ty check                      # type check
 uv run pytest tests/api --update-api # after a deliberate public API change
 ```
 
-`uv run --python 3.14t` switches the shared `.venv` to the free-threaded
-build, and `uv sync --python 3.14` does *not* switch it back (3.14t satisfies
-"3.14"). Restore it with the explicit interpreter:
-`uv sync --python "$(uv python find cpython-3.14-linux-x86_64-gnu)"`. Better:
-run the free-threaded tests in a separate environment, e.g.
-`UV_PROJECT_ENVIRONMENT=.venv-ft uv run --python 3.14t pytest`.
+Run the free-threaded tests in their own environment, never in the shared
+`.venv`: `UV_PROJECT_ENVIRONMENT=.venv-ft uv run --python 3.14t pytest`.
+(`uv run --python 3.14t` alone switches `.venv` to the free-threaded build,
+and `uv sync --python 3.14` does not switch it back, because 3.14t satisfies
+"3.14". If that happens, `rm -rf .venv && uv sync`.)
 
 ## Rules
 
