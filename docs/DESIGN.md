@@ -95,7 +95,7 @@ c = pw.Canvas(800, 600, background="white")
 
 # Single primitives: SVG semantics, keyword-only style arguments
 c.rect(10, 10, 200, 100, fill="#3a7", stroke=pw.Stroke("black", width=2))
-c.circle(400, 300, 50, fill=pw.Color(1.0, 0.2, 0.2, 0.8))
+c.circle(400, 300, 50, fill=pw.Color.from_floats(1.0, 0.2, 0.2, 0.8))
 c.line(0, 0, 800, 600, stroke=pw.Stroke("blue", width=1.5, cap="round"))
 c.polygon([(10, 10), (60, 10), (35, 50)], fill="gold", fill_rule="evenodd")
 c.path(
@@ -106,7 +106,7 @@ c.path(
 # arrays (array.array, memoryview, NumPy arrays) without depending on NumPy.
 c.circles(cx=xs, cy=ys, r=3.0, fill="steelblue")  # scalar broadcasts
 c.circles(cx=xs, cy=ys, r=rs, fill=colors_rgba_u8)  # per-item columns
-c.lines(x1=a, y1=b, x2=c_, y2=d, stroke=pw.Stroke("k", width=0.5))
+c.lines(x1=a, y1=b, x2=c_, y2=d, stroke=pw.Stroke("black", width=0.5))
 c.rects(x=xs, y=ys, w=ws, h=hs, fill=fills)
 
 # Groups: transform and opacity
@@ -132,8 +132,11 @@ pw.backends.available()  # ['reference', 'rust', 'rust-avx512', ...]
   copying.
 - **Broadcasting.** Any batch attribute can be a scalar or a column of length
   N. Mismatched lengths raise `ValueError` at the call site.
-- **Keyword-only style.** `fill=`, `stroke=`, `opacity=`, `fill_rule=`.
-  Strings are parsed once into typed values (`Color`, `Stroke`).
+- **Keyword-only style.** `fill=`, `stroke=`, `stroke_width=`, `opacity=`,
+  `fill_rule=`, `fill_opacity=`, `stroke_opacity=`. Strings are parsed once
+  into typed values (`Color`, `Stroke`). `Color(r, g, b, a=255)` takes ints
+  in 0..255; floats in [0, 1] go through `Color.from_floats`, so the two are
+  never confused.
 - **Same output on every backend.** The `backend=` argument changes speed,
   never meaning. Visual output is identical within the conformance tolerance
   (§9).
@@ -153,16 +156,44 @@ mirror the supported SVG subset.
 
 | Node        | SVG element      | Fields                                  |
 |-------------|------------------|-----------------------------------------|
-| `Document`  | `<svg>`          | width, height, viewBox, background, children |
-| `Group`     | `<g>`            | transform, opacity, style, children     |
+| `Document`  | `<svg>`          | width, height (> 0), view_box, background, children |
+| `Group`     | `<g>`            | children, transform, style (opacity is `style.opacity`) |
 | `Rect`      | `<rect>`         | x, y, w, h, rx, ry, style               |
 | `Circle`    | `<circle>`       | cx, cy, r, style                        |
 | `Ellipse`   | `<ellipse>`      | cx, cy, rx, ry, style                   |
 | `Line`      | `<line>`         | x1, y1, x2, y2, style                   |
 | `Polyline`  | `<polyline>`     | points, style                           |
 | `Polygon`   | `<polygon>`      | points, style                           |
-| `Path`      | `<path>`         | segments (M, L, H, V, C, S, Q, T, A, Z), style |
-| `CircleBatch`, `LineBatch`, `RectBatch`, `PolylineBatch` | `<g data-prawn-batch="…">` of elements | columnar arrays + per-item or shared style |
+| `PathShape` | `<path>`         | path (a `prawn.Path`: segments M, L, H, V, C, S, Q, T, A, Z), style |
+| `Text`      | `<text>`         | x, y, content, font_family, size, anchor, baseline, style |
+| `CircleBatch` | `<g data-prawn-batch="…">` of `<circle>` | columns cx, cy, r; style; fill_colors, stroke_colors |
+| `LineBatch` | … of `<line>`    | columns x1, y1, x2, y2; style; per-item colors |
+| `RectBatch` | … of `<rect>`    | columns x, y, w, h; style; per-item colors |
+| `PolylineBatch` | … of `<polyline>` | columns x, y (all vertices), counts (vertices per polyline); style; per-item colors |
+| `TextBatch` | … of `<text>`    | columns x, y, size; texts (tuple of str); font_family, anchor, baseline; style; per-item colors |
+
+The node for `<path>` is called `PathShape` so that `prawn.Path` can be the
+immutable path *geometry* value type, which is built fluently
+(`Path().move_to(0, 0).line_to(1, 1).close()`, O(N) for N segments) and is
+also used by text outlines and the lowering pass. Group opacity is
+`Group.style.opacity` (also exposed as `Group.opacity`), the same property
+as a shape's `opacity`. Shapes carry no transform of their own; transforms
+live on groups.
+
+Batch columns are read-only float64 `memoryview`s over private `bytes`
+objects, so the model stays immutable (even through `memoryview.obj`) and
+backends can take the buffers without copying. Column inputs may be
+scalars, sequences, or buffers of any int or float format (float16/32/64,
+native byte order, any strides, as NumPy produces for slices such as
+`a[:, 0]`). A 2-D buffer is accepted as a column only if it is really
+one-dimensional, shaped (N, 1) or (1, N); an (N, 2) array is rejected
+rather than silently flattened. `Polyline`/`Polygon` points may be given as
+an (N, 2) buffer. Batch nodes compare by value but are not hashable; they
+(and `Path`) pickle, re-validating on load, so documents can be sent to
+worker processes. Per-item colors are `bytes` of RGBA8 (straight alpha), 4 per
+item; when `fill_colors` is set, `style.fill` is `INHERIT`, and when
+`stroke_colors` is set, `style.stroke` is `INHERIT` or a `Stroke` whose
+paint is `INHERIT` (it carries width, caps and dashes).
 
 Batch nodes are a prawn extension. They **serialize as ordinary SVG
 elements** inside a marked `<g>`, so any SVG viewer shows them correctly.
@@ -172,10 +203,16 @@ of circles stay individual nodes.
 ### 4.2 Style
 
 - `Paint`: `Color` (sRGB, 8-bit per channel, straight alpha in the model) or
-  `None` (no paint). Gradients will be a later `Paint` variant.
-- `Stroke`: paint, width ≥ 0, cap ∈ {butt, round, square}, join ∈ {miter,
-  round, bevel}, miter_limit ≥ 1, dash array (finite, non-negative, not all
-  zero), dash offset.
+  `None` (no paint, SVG `none`). Gradients will be a later `Paint` variant.
+- Every inherited property can also be `INHERIT` (the default in `Style`):
+  "not specified on this node". This keeps "no paint" (`None`) distinct
+  from "unspecified", which SVG needs: an unspecified fill inherits from the
+  parent group, or is black at the root. `opacity` is not inherited in SVG,
+  so it is always a number (default 1).
+- `Stroke`: paint (a `Color`, or `INHERIT`), width ≥ 0, cap ∈ {butt,
+  round, square}, join ∈ {miter, round, bevel}, miter_limit ≥ 1, dash array
+  (finite, non-negative, not all zero), dash offset. `Style(stroke=None)`
+  means no stroke.
 - `fill_rule` ∈ {nonzero, evenodd}; `opacity`, `fill_opacity` and
   `stroke_opacity` are all in [0, 1].
 - Inheritance follows SVG: the model stores what was specified, and the
@@ -198,11 +235,18 @@ exists is valid. Rules:
 - Batches: column lengths agree or broadcast, and dtypes can be converted.
   Batch validation runs as one vectorized pass over the column, which a
   native backend can later accelerate. There is no per-item Python object.
-- Limits that guard against hostile input: maximum document size, maximum
-  nesting depth, maximum path segments and maximum batch length. They are
-  configurable through `prawn.Limits`, with sane defaults.
+- Limits that guard against hostile input: maximum document size (nodes),
+  nesting depth, path segments, batch length, text length, SVG bytes and
+  font bytes. They are configurable through `prawn.Limits`, with sane
+  defaults. The limits in effect come from a context variable (per thread
+  and per task): `with pw.Limits(max_depth=16).use(): ...` sets them for a
+  block, and `Canvas(..., limits=...)` for one canvas.
 - Errors are `ValidationError` with a location, for example
-  `Document.children[3].style.stroke.width: must be >= 0, got -1.0`.
+  `Document.children[3].style.stroke.width: must be >= 0, got -1.0`. The
+  path is rooted at the object being built: `Stroke(...)` reports
+  `Stroke.width`, and the Canvas reports paths into the document.
+- Numbers are `int` or `float` (or another `numbers.Real`); `bool` is
+  rejected where a number is expected.
 
 There is no `validate=False` escape hatch in v1. If profiling shows
 validation dominates, we add a trusted fast path for batches only.
@@ -255,7 +299,7 @@ font = pw.Font.default()  # bundled font
 font = pw.Font.load("MyFont.otf")  # user font, parsed and validated
 c.text(
     100, 50, "Δt = 3.2 ms", font=font, size=14, fill="black", anchor="middle", baseline="alphabetic"
-)
+)  # M1 has the Text node with font_family: str; the font= argument comes with prawn.font
 c.texts(x=xs, y=ys, text=labels, size=10)  # batched labels for plots
 m = font.measure("Δt = 3.2 ms", size=14)  # width, ascent, descent, bbox
 ```

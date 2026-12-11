@@ -1,1 +1,252 @@
+class prawn.Affine()
+    def __init__(self, a: 'float' = 1.0, b: 'float' = 0.0, c: 'float' = 0.0, d: 'float' = 1.0, e: 'float' = 0.0, f: 'float' = 0.0) -> 'None'
+    attribute a: member_descriptor
+    def apply(self, x: 'float', y: 'float') -> 'Point'
+    def apply_point(self, p: 'Point') -> 'Point'
+    attribute b: member_descriptor
+    attribute c: member_descriptor
+    attribute d: member_descriptor
+    property determinant
+    attribute e: member_descriptor
+    attribute f: member_descriptor
+    classmethod identity(cls) -> 'Self'
+    def inverse(self) -> 'Affine'
+    property is_identity
+    classmethod rotate(cls, degrees: 'float', center: 'Point | tuple[float, float] | None' = None) -> 'Self'
+    classmethod scale(cls, sx: 'float', sy: 'float | None' = None) -> 'Self'
+    classmethod skew_x(cls, degrees: 'float') -> 'Self'
+    classmethod skew_y(cls, degrees: 'float') -> 'Self'
+    classmethod translate(cls, tx: 'float', ty: 'float' = 0.0) -> 'Self'
+class prawn.BBox()
+    def __init__(self, x0: 'float', y0: 'float', x1: 'float', y1: 'float') -> 'None'
+    classmethod from_points(cls, points: 'Iterable[Point | tuple[float, float]]') -> 'Self'
+    property height
+    def union(self, other: 'BBox') -> 'BBox'
+    property width
+    attribute x0: member_descriptor
+    attribute x1: member_descriptor
+    attribute y0: member_descriptor
+    attribute y1: member_descriptor
+class prawn.BackendUnavailableError(PrawnError, RuntimeError)
+class prawn.Canvas()
+    def __init__(self, width: 'float', height: 'float', background: 'Color | str | None' = None, *, view_box: 'BBox | None' = None, limits: 'Limits | None' = None) -> 'None'
+    def circle(self, cx: 'float', cy: 'float', r: 'float', *, fill: 'PaintLike' = INHERIT, stroke: 'StrokeLike' = INHERIT, stroke_width: 'float | None' = None, opacity: 'float' = 1.0, fill_rule: 'FillRule | str | Inherit' = INHERIT, fill_opacity: 'float | Inherit' = INHERIT, stroke_opacity: 'float | Inherit' = INHERIT) -> 'Circle'
+    def circles(self, cx: 'ColumnInput', cy: 'ColumnInput', r: 'ColumnInput', *, fill: 'BatchPaint' = INHERIT, stroke: 'BatchPaint' = INHERIT, stroke_width: 'float | None' = None, opacity: 'float' = 1.0, fill_opacity: 'float | Inherit' = INHERIT, stroke_opacity: 'float | Inherit' = INHERIT) -> 'CircleBatch'
+    property document
+    def ellipse(self, cx: 'float', cy: 'float', rx: 'float', ry: 'float', *, fill: 'PaintLike' = INHERIT, stroke: 'StrokeLike' = INHERIT, stroke_width: 'float | None' = None, opacity: 'float' = 1.0, fill_rule: 'FillRule | str | Inherit' = INHERIT, fill_opacity: 'float | Inherit' = INHERIT, stroke_opacity: 'float | Inherit' = INHERIT) -> 'Ellipse'
+    def group(self, transform: 'Affine | None' = None, opacity: 'float' = 1.0, *, fill: 'PaintLike' = INHERIT, stroke: 'StrokeLike' = INHERIT, stroke_width: 'float | None' = None, fill_rule: 'FillRule | str | Inherit' = INHERIT, fill_opacity: 'float | Inherit' = INHERIT, stroke_opacity: 'float | Inherit' = INHERIT) -> 'Generator[None]'
+    def line(self, x1: 'float', y1: 'float', x2: 'float', y2: 'float', *, fill: 'PaintLike' = INHERIT, stroke: 'StrokeLike' = INHERIT, stroke_width: 'float | None' = None, opacity: 'float' = 1.0, fill_rule: 'FillRule | str | Inherit' = INHERIT, fill_opacity: 'float | Inherit' = INHERIT, stroke_opacity: 'float | Inherit' = INHERIT) -> 'Line'
+    def lines(self, x1: 'ColumnInput', y1: 'ColumnInput', x2: 'ColumnInput', y2: 'ColumnInput', *, stroke: 'BatchPaint' = INHERIT, stroke_width: 'float | None' = None, opacity: 'float' = 1.0, stroke_opacity: 'float | Inherit' = INHERIT) -> 'LineBatch'
+    def path(self, path: 'Path', *, fill: 'PaintLike' = INHERIT, stroke: 'StrokeLike' = INHERIT, stroke_width: 'float | None' = None, opacity: 'float' = 1.0, fill_rule: 'FillRule | str | Inherit' = INHERIT, fill_opacity: 'float | Inherit' = INHERIT, stroke_opacity: 'float | Inherit' = INHERIT) -> 'PathShape'
+    def polygon(self, points: 'PointsInput', *, fill: 'PaintLike' = INHERIT, stroke: 'StrokeLike' = INHERIT, stroke_width: 'float | None' = None, opacity: 'float' = 1.0, fill_rule: 'FillRule | str | Inherit' = INHERIT, fill_opacity: 'float | Inherit' = INHERIT, stroke_opacity: 'float | Inherit' = INHERIT) -> 'Polygon'
+    def polyline(self, points: 'PointsInput', *, fill: 'PaintLike' = INHERIT, stroke: 'StrokeLike' = INHERIT, stroke_width: 'float | None' = None, opacity: 'float' = 1.0, fill_rule: 'FillRule | str | Inherit' = INHERIT, fill_opacity: 'float | Inherit' = INHERIT, stroke_opacity: 'float | Inherit' = INHERIT) -> 'Polyline'
+    def polylines(self, x: 'ColumnInput', y: 'ColumnInput', counts: 'Sequence[int] | Any', *, fill: 'BatchPaint' = INHERIT, stroke: 'BatchPaint' = INHERIT, stroke_width: 'float | None' = None, opacity: 'float' = 1.0, fill_opacity: 'float | Inherit' = INHERIT, stroke_opacity: 'float | Inherit' = INHERIT) -> 'PolylineBatch'
+    def rect(self, x: 'float', y: 'float', w: 'float', h: 'float', *, rx: 'float' = 0.0, ry: 'float | None' = None, fill: 'PaintLike' = INHERIT, stroke: 'StrokeLike' = INHERIT, stroke_width: 'float | None' = None, opacity: 'float' = 1.0, fill_rule: 'FillRule | str | Inherit' = INHERIT, fill_opacity: 'float | Inherit' = INHERIT, stroke_opacity: 'float | Inherit' = INHERIT) -> 'Rect'
+    def rects(self, x: 'ColumnInput', y: 'ColumnInput', w: 'ColumnInput', h: 'ColumnInput', *, fill: 'BatchPaint' = INHERIT, stroke: 'BatchPaint' = INHERIT, stroke_width: 'float | None' = None, opacity: 'float' = 1.0, fill_opacity: 'float | Inherit' = INHERIT, stroke_opacity: 'float | Inherit' = INHERIT) -> 'RectBatch'
+    def text(self, x: 'float', y: 'float', content: 'str', *, font_family: 'str' = 'sans-serif', size: 'float' = 16.0, anchor: 'TextAnchor | str' = <TextAnchor.START: 'start'>, baseline: 'TextBaseline | str' = <TextBaseline.ALPHABETIC: 'alphabetic'>, fill: 'PaintLike' = INHERIT, stroke: 'StrokeLike' = INHERIT, stroke_width: 'float | None' = None, opacity: 'float' = 1.0, fill_opacity: 'float | Inherit' = INHERIT, stroke_opacity: 'float | Inherit' = INHERIT) -> 'Text'
+    def texts(self, x: 'ColumnInput', y: 'ColumnInput', text: 'Sequence[str]', *, font_family: 'str' = 'sans-serif', size: 'ColumnInput' = 16.0, anchor: 'TextAnchor | str' = <TextAnchor.START: 'start'>, baseline: 'TextBaseline | str' = <TextBaseline.ALPHABETIC: 'alphabetic'>, fill: 'BatchPaint' = INHERIT, stroke: 'BatchPaint' = INHERIT, stroke_width: 'float | None' = None, opacity: 'float' = 1.0, fill_opacity: 'float | Inherit' = INHERIT, stroke_opacity: 'float | Inherit' = INHERIT) -> 'TextBatch'
+class prawn.Circle()
+    def __init__(self, cx: 'float', cy: 'float', r: 'float', *, style: 'Style' = Style(fill=INHERIT, stroke=INHERIT, fill_rule=INHERIT, opacity=1.0, fill_opacity=INHERIT, stroke_opacity=INHERIT)) -> 'None'
+    attribute cx: member_descriptor
+    attribute cy: member_descriptor
+    attribute r: member_descriptor
+    attribute style: member_descriptor
+class prawn.CircleBatch()
+    def __init__(self, *, cx: 'ColumnInput', cy: 'ColumnInput', r: 'ColumnInput', style: 'Style' = Style(fill=INHERIT, stroke=INHERIT, fill_rule=INHERIT, opacity=1.0, fill_opacity=INHERIT, stroke_opacity=INHERIT), fill_colors: 'ColorsInput' = None, stroke_colors: 'ColorsInput' = None) -> 'None'
+    attribute cx: member_descriptor
+    attribute cy: member_descriptor
+    attribute fill_colors: member_descriptor
+    attribute r: member_descriptor
+    attribute stroke_colors: member_descriptor
+    attribute style: member_descriptor
+class prawn.Color()
+    def __init__(self, r: 'int', g: 'int', b: 'int', a: 'int' = 255) -> 'None'
+    attribute a: member_descriptor
+    attribute b: member_descriptor
+    classmethod from_floats(cls, r: 'float', g: 'float', b: 'float', a: 'float' = 1.0) -> 'Self'
+    attribute g: member_descriptor
+    classmethod parse(cls, text: 'str') -> 'Self'
+    attribute r: member_descriptor
+    def to_floats(self) -> 'tuple[float, float, float, float]'
+    def to_hex(self) -> 'str'
+class prawn.Document()
+    def __init__(self, width: 'float', height: 'float', *, children: 'Iterable[Node]' = (), background: 'Color | str | None' = None, view_box: 'BBox | None' = None) -> 'None'
+    attribute background: member_descriptor
+    attribute children: member_descriptor
+    attribute height: member_descriptor
+    attribute view_box: member_descriptor
+    attribute width: member_descriptor
+class prawn.Ellipse()
+    def __init__(self, cx: 'float', cy: 'float', rx: 'float', ry: 'float', *, style: 'Style' = Style(fill=INHERIT, stroke=INHERIT, fill_rule=INHERIT, opacity=1.0, fill_opacity=INHERIT, stroke_opacity=INHERIT)) -> 'None'
+    attribute cx: member_descriptor
+    attribute cy: member_descriptor
+    attribute rx: member_descriptor
+    attribute ry: member_descriptor
+    attribute style: member_descriptor
+class prawn.FillRule(StrEnum)
+    NONZERO = 'nonzero'
+    EVENODD = 'evenodd'
+class prawn.Group()
+    def __init__(self, children: 'Iterable[Node]' = (), *, transform: 'Affine' = Affine(a=1.0, b=0.0, c=0.0, d=1.0, e=0.0, f=0.0), style: 'Style' = Style(fill=INHERIT, stroke=INHERIT, fill_rule=INHERIT, opacity=1.0, fill_opacity=INHERIT, stroke_opacity=INHERIT)) -> 'None'
+    attribute children: member_descriptor
+    attribute depth: member_descriptor
+    attribute node_count: member_descriptor
+    property opacity
+    attribute style: member_descriptor
+    attribute transform: member_descriptor
+prawn.INHERIT: Inherit
+class prawn.Inherit(Enum)
+    INHERIT = 'inherit'
+class prawn.Limits()
+    def __init__(self, *, max_depth: 'int' = 256, max_path_segments: 'int' = 10000000, max_batch_length: 'int' = 100000000, max_document_nodes: 'int' = 10000000, max_text_length: 'int' = 1000000, max_svg_bytes: 'int' = 268435456, max_font_bytes: 'int' = 67108864) -> 'None'
+    staticmethod current() -> 'Limits'
+    attribute max_batch_length: member_descriptor
+    attribute max_depth: member_descriptor
+    attribute max_document_nodes: member_descriptor
+    attribute max_font_bytes: member_descriptor
+    attribute max_path_segments: member_descriptor
+    attribute max_svg_bytes: member_descriptor
+    attribute max_text_length: member_descriptor
+    def use(self) -> 'Generator[Limits]'
+class prawn.Line()
+    def __init__(self, x1: 'float', y1: 'float', x2: 'float', y2: 'float', *, style: 'Style' = Style(fill=INHERIT, stroke=INHERIT, fill_rule=INHERIT, opacity=1.0, fill_opacity=INHERIT, stroke_opacity=INHERIT)) -> 'None'
+    attribute style: member_descriptor
+    attribute x1: member_descriptor
+    attribute x2: member_descriptor
+    attribute y1: member_descriptor
+    attribute y2: member_descriptor
+class prawn.LineBatch()
+    def __init__(self, *, x1: 'ColumnInput', y1: 'ColumnInput', x2: 'ColumnInput', y2: 'ColumnInput', style: 'Style' = Style(fill=INHERIT, stroke=INHERIT, fill_rule=INHERIT, opacity=1.0, fill_opacity=INHERIT, stroke_opacity=INHERIT), fill_colors: 'ColorsInput' = None, stroke_colors: 'ColorsInput' = None) -> 'None'
+    attribute fill_colors: member_descriptor
+    attribute stroke_colors: member_descriptor
+    attribute style: member_descriptor
+    attribute x1: member_descriptor
+    attribute x2: member_descriptor
+    attribute y1: member_descriptor
+    attribute y2: member_descriptor
+class prawn.LineCap(StrEnum)
+    BUTT = 'butt'
+    ROUND = 'round'
+    SQUARE = 'square'
+class prawn.LineJoin(StrEnum)
+    MITER = 'miter'
+    ROUND = 'round'
+    BEVEL = 'bevel'
+prawn.Node: TypeAliasType
+prawn.Paint: TypeAliasType
+class prawn.Path()
+    def __init__(self, segments: 'Iterable[Segment | tuple[object, ...]]' = ()) -> 'None'
+    def arc_to(self, rx: 'float', ry: 'float', rotation: 'float', large_arc: 'float', sweep: 'float', x: 'float', y: 'float') -> 'Path'
+    def close(self) -> 'Path'
+    property commands
+    property coords
+    def cubic_to(self, x1: 'float', y1: 'float', x2: 'float', y2: 'float', x: 'float', y: 'float') -> 'Path'
+    def hline_to(self, x: 'float') -> 'Path'
+    def line_to(self, x: 'float', y: 'float') -> 'Path'
+    def move_to(self, x: 'float', y: 'float') -> 'Path'
+    def quad_to(self, x1: 'float', y1: 'float', x: 'float', y: 'float') -> 'Path'
+    property segments
+    def smooth_cubic_to(self, x2: 'float', y2: 'float', x: 'float', y: 'float') -> 'Path'
+    def smooth_quad_to(self, x: 'float', y: 'float') -> 'Path'
+    def vline_to(self, y: 'float') -> 'Path'
+class prawn.PathShape()
+    def __init__(self, path: 'Path', *, style: 'Style' = Style(fill=INHERIT, stroke=INHERIT, fill_rule=INHERIT, opacity=1.0, fill_opacity=INHERIT, stroke_opacity=INHERIT)) -> 'None'
+    attribute path: member_descriptor
+    attribute style: member_descriptor
+class prawn.Point()
+    def __init__(self, x: 'float', y: 'float') -> 'None'
+    attribute x: member_descriptor
+    attribute y: member_descriptor
+class prawn.Polygon()
+    def __init__(self, points: 'PointsInput', *, style: 'Style' = Style(fill=INHERIT, stroke=INHERIT, fill_rule=INHERIT, opacity=1.0, fill_opacity=INHERIT, stroke_opacity=INHERIT)) -> 'None'
+    attribute points: member_descriptor
+    attribute style: member_descriptor
+class prawn.Polyline()
+    def __init__(self, points: 'PointsInput', *, style: 'Style' = Style(fill=INHERIT, stroke=INHERIT, fill_rule=INHERIT, opacity=1.0, fill_opacity=INHERIT, stroke_opacity=INHERIT)) -> 'None'
+    attribute points: member_descriptor
+    attribute style: member_descriptor
+class prawn.PolylineBatch()
+    def __init__(self, *, x: 'ColumnInput', y: 'ColumnInput', counts: 'Sequence[int] | Any', style: 'Style' = Style(fill=INHERIT, stroke=INHERIT, fill_rule=INHERIT, opacity=1.0, fill_opacity=INHERIT, stroke_opacity=INHERIT), fill_colors: 'ColorsInput' = None, stroke_colors: 'ColorsInput' = None) -> 'None'
+    attribute counts: member_descriptor
+    attribute fill_colors: member_descriptor
+    attribute stroke_colors: member_descriptor
+    attribute style: member_descriptor
+    attribute x: member_descriptor
+    attribute y: member_descriptor
+class prawn.PrawnError(Exception)
+class prawn.Rect()
+    def __init__(self, x: 'float', y: 'float', w: 'float', h: 'float', *, rx: 'float' = 0.0, ry: 'float' = 0.0, style: 'Style' = Style(fill=INHERIT, stroke=INHERIT, fill_rule=INHERIT, opacity=1.0, fill_opacity=INHERIT, stroke_opacity=INHERIT)) -> 'None'
+    attribute h: member_descriptor
+    attribute rx: member_descriptor
+    attribute ry: member_descriptor
+    attribute style: member_descriptor
+    attribute w: member_descriptor
+    attribute x: member_descriptor
+    attribute y: member_descriptor
+class prawn.RectBatch()
+    def __init__(self, *, x: 'ColumnInput', y: 'ColumnInput', w: 'ColumnInput', h: 'ColumnInput', style: 'Style' = Style(fill=INHERIT, stroke=INHERIT, fill_rule=INHERIT, opacity=1.0, fill_opacity=INHERIT, stroke_opacity=INHERIT), fill_colors: 'ColorsInput' = None, stroke_colors: 'ColorsInput' = None) -> 'None'
+    attribute fill_colors: member_descriptor
+    attribute h: member_descriptor
+    attribute stroke_colors: member_descriptor
+    attribute style: member_descriptor
+    attribute w: member_descriptor
+    attribute x: member_descriptor
+    attribute y: member_descriptor
+class prawn.Segment(tuple)
+    attribute args: _tuplegetter
+    attribute command: _tuplegetter
+class prawn.Stroke()
+    def __init__(self, paint: 'Color | str | Inherit', width: 'float' = 1.0, *, cap: 'LineCap | str' = <LineCap.BUTT: 'butt'>, join: 'LineJoin | str' = <LineJoin.MITER: 'miter'>, miter_limit: 'float' = 4.0, dash: 'tuple[float, ...] | list[float]' = (), dash_offset: 'float' = 0.0) -> 'None'
+    attribute cap: member_descriptor
+    attribute dash: member_descriptor
+    attribute dash_offset: member_descriptor
+    attribute join: member_descriptor
+    attribute miter_limit: member_descriptor
+    attribute paint: member_descriptor
+    attribute width: member_descriptor
+class prawn.Style()
+    def __init__(self, *, fill: 'Color | str | Inherit | None' = INHERIT, stroke: 'Stroke | Color | str | Inherit | None' = INHERIT, fill_rule: 'FillRule | str | Inherit' = INHERIT, opacity: 'float' = 1.0, fill_opacity: 'float | Inherit' = INHERIT, stroke_opacity: 'float | Inherit' = INHERIT) -> 'None'
+    attribute fill: member_descriptor
+    attribute fill_opacity: member_descriptor
+    attribute fill_rule: member_descriptor
+    attribute opacity: member_descriptor
+    attribute stroke: member_descriptor
+    attribute stroke_opacity: member_descriptor
+class prawn.SvgParseError(PrawnError, ValueError)
+class prawn.Text()
+    def __init__(self, x: 'float', y: 'float', content: 'str', *, font_family: 'str' = 'sans-serif', size: 'float' = 16.0, anchor: 'TextAnchor | str' = <TextAnchor.START: 'start'>, baseline: 'TextBaseline | str' = <TextBaseline.ALPHABETIC: 'alphabetic'>, style: 'Style' = Style(fill=INHERIT, stroke=INHERIT, fill_rule=INHERIT, opacity=1.0, fill_opacity=INHERIT, stroke_opacity=INHERIT)) -> 'None'
+    attribute anchor: member_descriptor
+    attribute baseline: member_descriptor
+    attribute content: member_descriptor
+    attribute font_family: member_descriptor
+    attribute size: member_descriptor
+    attribute style: member_descriptor
+    attribute x: member_descriptor
+    attribute y: member_descriptor
+class prawn.TextAnchor(StrEnum)
+    START = 'start'
+    MIDDLE = 'middle'
+    END = 'end'
+class prawn.TextBaseline(StrEnum)
+    ALPHABETIC = 'alphabetic'
+    MIDDLE = 'middle'
+    CENTRAL = 'central'
+    HANGING = 'hanging'
+    TEXT_TOP = 'text-top'
+    TEXT_BOTTOM = 'text-bottom'
+class prawn.TextBatch()
+    def __init__(self, *, x: 'ColumnInput', y: 'ColumnInput', texts: 'Sequence[str]', font_family: 'str' = 'sans-serif', size: 'ColumnInput' = 16.0, anchor: 'TextAnchor | str' = <TextAnchor.START: 'start'>, baseline: 'TextBaseline | str' = <TextBaseline.ALPHABETIC: 'alphabetic'>, style: 'Style' = Style(fill=INHERIT, stroke=INHERIT, fill_rule=INHERIT, opacity=1.0, fill_opacity=INHERIT, stroke_opacity=INHERIT), fill_colors: 'ColorsInput' = None, stroke_colors: 'ColorsInput' = None) -> 'None'
+    attribute anchor: member_descriptor
+    attribute baseline: member_descriptor
+    attribute fill_colors: member_descriptor
+    attribute font_family: member_descriptor
+    attribute size: member_descriptor
+    attribute stroke_colors: member_descriptor
+    attribute style: member_descriptor
+    attribute texts: member_descriptor
+    attribute x: member_descriptor
+    attribute y: member_descriptor
+class prawn.UnsupportedFeatureError(PrawnError)
+class prawn.ValidationError(PrawnError, ValueError)
+    def __init__(self, message: 'str', path: 'str' = '') -> 'None'
 prawn.__version__: str

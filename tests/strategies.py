@@ -1,0 +1,362 @@
+"""Hypothesis strategies for prawn's model types.
+
+Shared by unit and property tests (and later by the SVG round-trip tests).
+Every strategy is bounded so tests stay fast: small collections, moderate
+coordinates, shallow trees.
+"""
+
+import array
+from collections.abc import Sequence
+
+from hypothesis import strategies as st
+
+import prawn as pw
+
+# Coordinates: finite, moderate, and sometimes -0.0 or tiny subnormal-ish values.
+coords = st.floats(min_value=-1e6, max_value=1e6, allow_nan=False, allow_infinity=False)
+lengths = st.floats(min_value=0, max_value=1e6, allow_nan=False, allow_infinity=False)
+unit = st.floats(min_value=0, max_value=1, allow_nan=False)
+
+
+def colors() -> st.SearchStrategy[pw.Color]:
+    c = st.integers(0, 255)
+    return st.builds(pw.Color, c, c, c, c)
+
+
+def css_strings(c: pw.Color) -> list[str]:
+    """CSS spellings that must all parse back to exactly ``c``."""
+    hex8 = f"#{c.r:02x}{c.g:02x}{c.b:02x}{c.a:02x}"
+    out = [c.to_hex(), hex8, hex8.upper(), f"  {hex8}\t\n"]
+    alpha = f"{c.a / 255!r}"
+    out.append(f"rgba({c.r}, {c.g}, {c.b}, {alpha})")
+    out.append(f"RGB({c.r} {c.g} {c.b} / {alpha})")
+    if c.a == 255:
+        out.append(f"rgb({c.r},{c.g},{c.b})")
+    return out
+
+
+def color_strings() -> st.SearchStrategy[str]:
+    """Valid CSS color strings: hex, rgb()/rgba() and named colors, mixed case."""
+    named = st.sampled_from(sorted(pw.color.NAMED_COLORS)).flatmap(
+        lambda n: st.sampled_from([n, n.upper(), n.title(), f" {n} "])
+    )
+    return st.one_of(named, colors().flatmap(lambda c: st.sampled_from(css_strings(c))))
+
+
+def paints() -> st.SearchStrategy[pw.Color | pw.Inherit | None]:
+    return st.one_of(st.none(), st.just(pw.INHERIT), colors())
+
+
+def points() -> st.SearchStrategy[pw.Point]:
+    return st.builds(pw.Point, coords, coords)
+
+
+def affines() -> st.SearchStrategy[pw.Affine]:
+    m = st.floats(min_value=-100, max_value=100, allow_nan=False)
+    t = st.floats(min_value=-1e4, max_value=1e4, allow_nan=False)
+    general = st.builds(pw.Affine, m, m, m, m, t, t)
+    angle = st.floats(min_value=-360, max_value=360, allow_nan=False)
+    simple = st.one_of(
+        st.just(pw.Affine.identity()),
+        st.builds(pw.Affine.translate, t, t),
+        st.builds(pw.Affine.scale, m, m),
+        st.builds(pw.Affine.rotate, angle),
+        st.builds(pw.Affine.skew_x, st.floats(-80, 80)),
+        st.builds(pw.Affine.skew_y, st.floats(-80, 80)),
+    )
+    return st.one_of(simple, general)
+
+
+def bboxes(*, positive: bool = False) -> st.SearchStrategy[pw.BBox]:
+    size = st.floats(min_value=1e-3 if positive else 0, max_value=1e6, allow_nan=False)
+    return st.builds(lambda x, y, w, h: pw.BBox(x, y, x + w, y + h), coords, coords, size, size)
+
+
+def strokes() -> st.SearchStrategy[pw.Stroke]:
+    dash = st.lists(st.floats(0, 100), max_size=4).filter(lambda d: not d or any(d))
+    return st.builds(
+        pw.Stroke,
+        st.one_of(colors(), st.just(pw.INHERIT)),
+        width=st.floats(0, 100),
+        cap=st.sampled_from(pw.LineCap),
+        join=st.sampled_from(pw.LineJoin),
+        miter_limit=st.floats(1, 100),
+        dash=dash.map(tuple),
+        dash_offset=st.floats(-100, 100),
+    )
+
+
+def styles() -> st.SearchStrategy[pw.Style]:
+    maybe_unit = st.one_of(st.just(pw.INHERIT), unit)
+    return st.builds(
+        pw.Style,
+        fill=paints(),
+        stroke=st.one_of(st.none(), st.just(pw.INHERIT), strokes()),
+        fill_rule=st.one_of(st.just(pw.INHERIT), st.sampled_from(pw.FillRule)),
+        opacity=unit,
+        fill_opacity=maybe_unit,
+        stroke_opacity=maybe_unit,
+    )
+
+
+def _path_from_ops(ops: Sequence[tuple[str, tuple[float, ...]]]) -> pw.Path:
+    return pw.Path([(cmd, *args) for cmd, args in ops])
+
+
+_ARITY = {"L": 2, "H": 1, "V": 1, "C": 6, "S": 4, "Q": 4, "T": 2, "Z": 0}
+
+
+def _segment() -> st.SearchStrategy[tuple[str, tuple[float, ...]]]:
+    simple = st.sampled_from(sorted(_ARITY)).flatmap(
+        lambda cmd: st.tuples(st.just(cmd), st.tuples(*([coords] * _ARITY[cmd])))
+    )
+    arc = st.tuples(
+        st.just("A"),
+        st.tuples(
+            lengths,
+            lengths,
+            st.floats(-360, 360),
+            st.sampled_from([0.0, 1.0]),
+            st.sampled_from([0.0, 1.0]),
+            coords,
+            coords,
+        ),
+    )
+    move = st.tuples(st.just("M"), st.tuples(coords, coords))
+    return st.one_of(simple, arc, move)
+
+
+def paths(max_segments: int = 12) -> st.SearchStrategy[pw.Path]:
+    first = st.tuples(st.just("M"), st.tuples(coords, coords))
+    body = st.lists(_segment(), max_size=max_segments - 1)
+    nonempty = st.builds(lambda f, b: _path_from_ops([f, *b]), first, body)
+    return st.one_of(st.just(pw.Path()), nonempty)
+
+
+def _point_lists() -> st.SearchStrategy[list[pw.Point]]:
+    return st.lists(points(), max_size=8)
+
+
+texts_content = st.text(
+    alphabet=st.characters(
+        blacklist_categories=("Cc", "Cs"), blacklist_characters="\x00\ufffe\uffff"
+    ),
+    max_size=20,
+)
+font_families = st.sampled_from(["sans-serif", "serif", "Noto Sans", "monospace"])
+
+
+def rects() -> st.SearchStrategy[pw.Rect]:
+    return st.builds(
+        pw.Rect, coords, coords, lengths, lengths, rx=lengths, ry=lengths, style=styles()
+    )
+
+
+def circles() -> st.SearchStrategy[pw.Circle]:
+    return st.builds(pw.Circle, coords, coords, lengths, style=styles())
+
+
+def ellipses() -> st.SearchStrategy[pw.Ellipse]:
+    return st.builds(pw.Ellipse, coords, coords, lengths, lengths, style=styles())
+
+
+def lines() -> st.SearchStrategy[pw.Line]:
+    return st.builds(pw.Line, coords, coords, coords, coords, style=styles())
+
+
+def polylines() -> st.SearchStrategy[pw.Polyline]:
+    return st.builds(pw.Polyline, _point_lists(), style=styles())
+
+
+def polygons() -> st.SearchStrategy[pw.Polygon]:
+    return st.builds(pw.Polygon, _point_lists(), style=styles())
+
+
+def path_shapes() -> st.SearchStrategy[pw.PathShape]:
+    return st.builds(pw.PathShape, paths(), style=styles())
+
+
+def text_nodes() -> st.SearchStrategy[pw.Text]:
+    return st.builds(
+        pw.Text,
+        coords,
+        coords,
+        texts_content,
+        font_family=font_families,
+        size=st.floats(0, 500),
+        anchor=st.sampled_from(pw.TextAnchor),
+        baseline=st.sampled_from(pw.TextBaseline),
+        style=styles(),
+    )
+
+
+def _column(n: int, base: st.SearchStrategy[float] = coords) -> st.SearchStrategy[object]:
+    """A column of length n in one of the accepted input forms, or a scalar."""
+    as_list = st.lists(base, min_size=n, max_size=n)
+    return st.one_of(
+        base,
+        as_list,
+        as_list.map(lambda v: array.array("d", v)),
+        as_list.map(lambda v: memoryview(array.array("d", v))),
+        # strided, as from a NumPy column slice a[:, 0]
+        as_list.map(lambda v: memoryview(array.array("d", [x for x in v for _ in (0, 1)]))[::2]),
+    )
+
+
+def _color_column(n: int) -> st.SearchStrategy[bytes | None]:
+    return st.one_of(st.none(), st.binary(min_size=4 * n, max_size=4 * n))
+
+
+def _batch_style(
+    fill_colors: bytes | None, stroke_colors: bytes | None
+) -> st.SearchStrategy[pw.Style]:
+    fill = st.just(pw.INHERIT) if fill_colors is not None else paints()
+    if stroke_colors is not None:
+        stroke: st.SearchStrategy[object] = strokes().map(lambda s: _with_paint(s, pw.INHERIT))
+    else:
+        stroke = st.one_of(st.none(), st.just(pw.INHERIT), strokes())
+    return st.builds(pw.Style, fill=fill, stroke=stroke, opacity=unit)
+
+
+def _with_paint(s: pw.Stroke, paint: pw.Color | pw.Inherit) -> pw.Stroke:
+    return pw.Stroke(
+        paint,
+        width=s.width,
+        cap=s.cap,
+        join=s.join,
+        miter_limit=s.miter_limit,
+        dash=s.dash,
+        dash_offset=s.dash_offset,
+    )
+
+
+@st.composite
+def _colored(draw: st.DrawFn, n: int) -> dict[str, object]:
+    fill_colors = draw(_color_column(n))
+    stroke_colors = draw(_color_column(n))
+    return {
+        "fill_colors": fill_colors,
+        "stroke_colors": stroke_colors,
+        "style": draw(_batch_style(fill_colors, stroke_colors)),
+    }
+
+
+MAX_BATCH = 20
+
+
+@st.composite
+def circle_batches(draw: st.DrawFn) -> pw.CircleBatch:
+    n = draw(st.integers(0, MAX_BATCH))
+    cols = {
+        "cx": draw(st.lists(coords, min_size=n, max_size=n)),
+        "cy": draw(_column(n)),
+        "r": draw(_column(n, lengths)),
+    }
+    return pw.CircleBatch(**cols, **draw(_colored(n)))  # type: ignore
+
+
+@st.composite
+def line_batches(draw: st.DrawFn) -> pw.LineBatch:
+    n = draw(st.integers(0, MAX_BATCH))
+    return pw.LineBatch(
+        x1=draw(st.lists(coords, min_size=n, max_size=n)),
+        y1=draw(_column(n)),
+        x2=draw(_column(n)),
+        y2=draw(_column(n)),
+        **draw(_colored(n)),  # type: ignore
+    )
+
+
+@st.composite
+def rect_batches(draw: st.DrawFn) -> pw.RectBatch:
+    n = draw(st.integers(0, MAX_BATCH))
+    return pw.RectBatch(
+        x=draw(st.lists(coords, min_size=n, max_size=n)),
+        y=draw(_column(n)),
+        w=draw(_column(n, lengths)),
+        h=draw(_column(n, lengths)),
+        **draw(_colored(n)),  # type: ignore
+    )
+
+
+@st.composite
+def polyline_batches(draw: st.DrawFn) -> pw.PolylineBatch:
+    counts = draw(st.lists(st.integers(0, 6), max_size=8))
+    m = sum(counts)
+    return pw.PolylineBatch(
+        x=draw(st.lists(coords, min_size=m, max_size=m)),
+        y=draw(st.lists(coords, min_size=m, max_size=m)),
+        counts=counts,
+        **draw(_colored(len(counts))),  # type: ignore
+    )
+
+
+@st.composite
+def text_batches(draw: st.DrawFn) -> pw.TextBatch:
+    n = draw(st.integers(0, MAX_BATCH))
+    return pw.TextBatch(
+        x=draw(st.lists(coords, min_size=n, max_size=n)),
+        y=draw(_column(n)),
+        texts=draw(st.lists(texts_content, min_size=n, max_size=n)),
+        font_family=draw(font_families),
+        size=draw(_column(n, st.floats(0, 500))),
+        anchor=draw(st.sampled_from(pw.TextAnchor)),
+        baseline=draw(st.sampled_from(pw.TextBaseline)),
+        **draw(_colored(n)),  # type: ignore
+    )
+
+
+def batches() -> st.SearchStrategy[pw.Node]:
+    return st.one_of(
+        circle_batches(), line_batches(), rect_batches(), polyline_batches(), text_batches()
+    )
+
+
+def shapes() -> st.SearchStrategy[pw.Node]:
+    return st.one_of(
+        rects(),
+        circles(),
+        ellipses(),
+        lines(),
+        polylines(),
+        polygons(),
+        path_shapes(),
+        text_nodes(),
+    )
+
+
+def nodes(max_leaves: int = 12) -> st.SearchStrategy[pw.Node]:
+    """Any node, including nested groups (bounded tree size)."""
+    leaves = st.one_of(shapes(), batches())
+    return st.recursive(
+        leaves,
+        lambda children: st.builds(
+            pw.Group,
+            st.lists(children, max_size=4),
+            transform=affines(),
+            style=styles(),
+        ),
+        max_leaves=max_leaves,
+    )
+
+
+def documents() -> st.SearchStrategy[pw.Document]:
+    size = st.floats(min_value=1e-3, max_value=1e5, allow_nan=False)
+    return st.builds(
+        pw.Document,
+        size,
+        size,
+        children=st.lists(nodes(), max_size=5),
+        background=st.one_of(st.none(), colors()),
+        view_box=st.one_of(st.none(), bboxes(positive=True)),
+    )
+
+
+def limits() -> st.SearchStrategy[pw.Limits]:
+    """Valid Limits: every field a positive int, some left at the default."""
+    from dataclasses import fields
+
+    pos = st.integers(min_value=1, max_value=2**40)
+    return st.fixed_dictionaries({}, optional={f.name: pos for f in fields(pw.Limits)}).map(
+        lambda kw: pw.Limits(**kw)
+    )

@@ -7,6 +7,89 @@ must be deliberate (see docs/DESIGN.md, section 9.5).
 
 from importlib.metadata import version as _version
 
+from prawn.canvas import Canvas
+from prawn.color import Color
+from prawn.errors import (
+    BackendUnavailableError,
+    PrawnError,
+    SvgParseError,
+    UnsupportedFeatureError,
+    ValidationError,
+)
+from prawn.geometry import Affine, BBox, Point
+from prawn.limits import Limits
+from prawn.model import (
+    INHERIT,
+    Circle,
+    CircleBatch,
+    Document,
+    Ellipse,
+    FillRule,
+    Group,
+    Inherit,
+    Line,
+    LineBatch,
+    LineCap,
+    LineJoin,
+    Node,
+    Paint,
+    Path,
+    PathShape,
+    Polygon,
+    Polyline,
+    PolylineBatch,
+    Rect,
+    RectBatch,
+    Segment,
+    Stroke,
+    Style,
+    Text,
+    TextAnchor,
+    TextBaseline,
+    TextBatch,
+)
+
 __version__: str = _version("prawn")
 
-__all__ = ["__version__"]
+__all__ = [
+    "INHERIT",
+    "Affine",
+    "BBox",
+    "BackendUnavailableError",
+    "Canvas",
+    "Circle",
+    "CircleBatch",
+    "Color",
+    "Document",
+    "Ellipse",
+    "FillRule",
+    "Group",
+    "Inherit",
+    "Limits",
+    "Line",
+    "LineBatch",
+    "LineCap",
+    "LineJoin",
+    "Node",
+    "Paint",
+    "Path",
+    "PathShape",
+    "Point",
+    "Polygon",
+    "Polyline",
+    "PolylineBatch",
+    "PrawnError",
+    "Rect",
+    "RectBatch",
+    "Segment",
+    "Stroke",
+    "Style",
+    "SvgParseError",
+    "Text",
+    "TextAnchor",
+    "TextBaseline",
+    "TextBatch",
+    "UnsupportedFeatureError",
+    "ValidationError",
+    "__version__",
+]
