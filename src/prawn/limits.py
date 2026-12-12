@@ -75,3 +75,24 @@ class Limits:
 
 
 _CURRENT: ContextVar[Limits] = ContextVar("prawn_limits", default=Limits())  # noqa: B039 - frozen
+
+
+class using:  # used like a function: ``with using(limits):``
+    """``limits.use()`` for internal hot paths (internal).
+
+    The same effect as the public ``Limits.use()``, as a slotted class: a
+    ``@contextmanager`` generator costs several times as much, and the
+    Canvas enters one per drawing call.
+    """
+
+    __slots__ = ("limits", "token")
+
+    def __init__(self, limits: Limits) -> None:
+        self.limits = limits
+
+    def __enter__(self) -> Limits:
+        self.token = _CURRENT.set(self.limits)
+        return self.limits
+
+    def __exit__(self, *exc: object) -> None:
+        _CURRENT.reset(self.token)

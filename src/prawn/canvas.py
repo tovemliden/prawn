@@ -18,7 +18,7 @@ from prawn.errors import PrawnError, ValidationError
 from prawn.font._font import Font
 from prawn.font._registry import use as use_font
 from prawn.geometry import Affine, BBox
-from prawn.limits import Limits
+from prawn.limits import Limits, using
 from prawn.model.batches import (
     CircleBatch,
     ColumnInput,
@@ -139,7 +139,7 @@ class Canvas:
         self._limits = (
             Limits.current() if limits is None else instance(Limits, limits, "Canvas.limits")
         )
-        with self._limits.use():
+        with using(self._limits):
             empty = Document(width, height, background=background, view_box=view_box)
         self._width = empty.width
         self._height = empty.height
@@ -204,7 +204,7 @@ class Canvas:
 
     def _add[N: Node](self, prefix: str, make: Callable[[], N]) -> N:
         self._reserve(prefix)
-        with self._limits.use():
+        with using(self._limits):
             try:
                 node = make()
             except ValidationError as err:
@@ -621,7 +621,7 @@ class Canvas:
             self._count = saved_count
             raise
         self._stack.pop()
-        with self._limits.use():
+        with using(self._limits):
             try:
                 g = Group(frame.children, transform=frame.transform, style=frame.style)
             except ValidationError as err:
@@ -651,7 +651,7 @@ class Canvas:
         from prawn.raster.render import render
 
         document = self.document
-        with self._limits.use():
+        with using(self._limits):
             return render(document, backend=backend, antialias=antialias, tolerance=tolerance)
 
     @property
@@ -660,7 +660,7 @@ class Canvas:
         if self._stack:
             raise PrawnError("cannot build the document while a group is still open")
         if self._cached is None:
-            with self._limits.use():
+            with using(self._limits):
                 self._cached = Document(
                     self._width,
                     self._height,

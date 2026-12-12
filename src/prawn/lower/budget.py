@@ -11,8 +11,6 @@ duration of the call, so it is per thread and per task, and code that
 flattens outside ``lower()`` is not charged.
 """
 
-from collections.abc import Generator
-from contextlib import contextmanager
 from contextvars import ContextVar
 
 from prawn.lower.displaylist import DisplayListError
@@ -43,11 +41,20 @@ def charge(n: int) -> None:
             )
 
 
-@contextmanager
-def vertex_budget(limit: int) -> Generator[None]:
-    """Give the code inside the block a fresh budget of ``limit`` vertices."""
-    token = _CURRENT.set(_Budget(limit))
-    try:
-        yield
-    finally:
-        _CURRENT.reset(token)
+class vertex_budget:  # used like a function: ``with vertex_budget(n):``
+    """Give the code inside the block a fresh budget of ``limit`` vertices.
+
+    A slotted class, not a ``@contextmanager`` generator: ``lower()`` enters
+    one per call, and a generator costs several times as much.
+    """
+
+    __slots__ = ("limit", "token")
+
+    def __init__(self, limit: int) -> None:
+        self.limit = limit
+
+    def __enter__(self) -> None:
+        self.token = _CURRENT.set(_Budget(self.limit))
+
+    def __exit__(self, *exc: object) -> None:
+        _CURRENT.reset(self.token)

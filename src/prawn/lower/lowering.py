@@ -113,22 +113,28 @@ def lower(
     """
     if not isinstance(document, Document):
         raise ValidationError(f"expected a Document, got {type(document).__name__}", "document")
-    if isinstance(tolerance, bool) or not isinstance(tolerance, numbers.Real):
+    if type(tolerance) is float:  # the common case, without the ABC checks below
+        tol = tolerance
+    elif isinstance(tolerance, bool) or not isinstance(tolerance, numbers.Real):
         raise ValidationError(f"must be a finite number > 0, got {tolerance!r}", "tolerance")
-    try:
-        tol = float(tolerance)
-    except OverflowError, ValueError, TypeError:
-        tol = math.nan
+    else:
+        try:
+            tol = float(tolerance)
+        except OverflowError, ValueError, TypeError:
+            tol = math.nan
     if not (math.isfinite(tol) and tol > 0.0):
         raise ValidationError(f"must be a finite number > 0, got {tolerance!r}", "tolerance")
-    if isinstance(supported_ops, (str, bytes)) or not isinstance(supported_ops, Iterable):
+    if type(supported_ops) is frozenset:  # backends' supported_ops
+        ops = supported_ops
+    elif isinstance(supported_ops, (str, bytes)) or not isinstance(supported_ops, Iterable):
         raise ValidationError(
             f"expected a set of op names, got {type(supported_ops).__name__}", "supported_ops"
         )
-    try:
-        ops = frozenset(supported_ops)
-    except TypeError:
-        raise ValidationError("expected a set of op names (strings)", "supported_ops") from None
+    else:
+        try:
+            ops = frozenset(supported_ops)
+        except TypeError:
+            raise ValidationError("expected a set of op names (strings)", "supported_ops") from None
     if "FillPolygons" not in ops:
         raise ValidationError(
             "must include 'FillPolygons', which every backend supports", "supported_ops"
