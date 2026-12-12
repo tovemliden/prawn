@@ -6,12 +6,15 @@
 //!   `avx512` for the `rust-avx512` backend; same bytes);
 //! * [`scanline`], [`circle`], [`rect`], [`stroke`]: the rasterizers, ports
 //!   of the reference backend's (exact coverage, same float operations);
+//! * [`atan2`]: prawn's own arctangent (circle coverage), the reference's
+//!   definition, so circles are identical on every platform;
 //! * `python` (feature `python`): the PyO3 module `prawn_rs._native`.
 
 // `!(x > 0.0)` is deliberate throughout: it is also true for NaN, as in the
 // reference's Python (`not x > 0.0`).
 #![allow(clippy::neg_cmp_op_on_partial_ord)]
 
+pub mod atan2;
 pub mod circle;
 pub mod dl;
 pub mod kernels;

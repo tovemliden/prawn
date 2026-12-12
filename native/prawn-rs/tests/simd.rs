@@ -725,3 +725,67 @@ fn blend_cells_reject_offsets_past_the_end() {
         assert!(r.is_err(), "scalar: len {len} offset {bad}: no panic");
     }
 }
+
+#[test]
+fn atan2_matches_scalar_bit_for_bit() {
+    let Some(k) = simd() else { return };
+    let special = [
+        0.0,
+        -0.0,
+        1.0,
+        -1.0,
+        0.4375,
+        0.6875,
+        1.1875,
+        2.4375,
+        prawn_rs::atan2::TINY,
+        prawn_rs::atan2::HUGE,
+        1e-300,
+        1e300,
+        5e-324,
+        f64::MAX,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NAN,
+        0.43749999999999994,
+        0.6874999999999999,
+        1.1874999999999998,
+        2.4374999999999996,
+    ];
+    let mut vals: Vec<f64> = special.to_vec();
+    let mut s = 0x2545_f491_4f6c_dd1du64;
+    for _ in 0..40_000 {
+        s ^= s << 13;
+        s ^= s >> 7;
+        s ^= s << 17;
+        let u = (s >> 11) as f64 / (1u64 << 53) as f64;
+        // log-uniform magnitudes around the branch points, both signs
+        let mag = 10f64.powf(u * 8.0 - 4.0);
+        vals.push(if s & 1 == 0 { mag } else { -mag });
+    }
+    let mut checked = 0;
+    for (i, chunk) in vals.chunks(8).enumerate() {
+        let mut y = [0.0; 8];
+        let mut x = [0.0; 8];
+        for (l, &v) in chunk.iter().enumerate() {
+            y[l] = v;
+            x[l] = vals[(i * 7 + l * 13) % vals.len()];
+        }
+        for (a, b) in [(y, x), (x, y)] {
+            let got = k.atan2_8(a, b);
+            for l in 0..8 {
+                let want = prawn_rs::atan2::atan2(a[l], b[l]);
+                assert!(
+                    got[l].to_bits() == want.to_bits() || (got[l].is_nan() && want.is_nan()),
+                    "atan2({}, {}): {} vs {}",
+                    a[l],
+                    b[l],
+                    got[l],
+                    want
+                );
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked > 80_000);
+}

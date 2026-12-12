@@ -106,8 +106,9 @@ doing the same float operations in the same order.
 * **Circles and rects** are instanced quads (one instance per item and
   part, fill then stroke) over the item's device bounds, whose fragment
   shaders compute the reference's analytic coverage: exact disc and ring
-  areas per pixel (the reference's cell integrals, with an fdlibm `atan2`
-  ported to double precision, since GLSL has no double trigonometry),
+  areas per pixel (the reference's cell integrals, with prawn's own `atan2`,
+  DESIGN.md 6, ported to double precision with every operation `precise`,
+  since GLSL has no double trigonometry),
   exact rect and frame areas, and the point-sampled forms when
   `antialias=False`.
 * **Polygons** (`FillPolygons`, which includes every fallback: lines,

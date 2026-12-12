@@ -3,10 +3,11 @@
 //! Pixel coverage is the exact area of the disc inside the pixel, in closed
 //! form with a cancellation-free integral of `sqrt(r^2 - u^2)`; a ring is
 //! the outer disc minus the inner one. Same float operations in the same
-//! order as the reference (`f64::atan2` and `f64::sqrt` are the C library's
-//! `atan2` and the correctly rounded square root, as in CPython), so the
-//! coverage, and the pixels, are the reference's.
+//! order as the reference (`f64::sqrt` is correctly rounded, and the
+//! arctangent is prawn's own [`crate::atan2::atan2`], not the C library's),
+//! so the coverage, and the pixels, are the reference's on every platform.
 
+use crate::atan2::atan2;
 use crate::kernels::Kernels;
 use crate::kernels::scalar::COVERAGE_EPS;
 use crate::scanline::{ceil_i, floor_i};
@@ -32,7 +33,7 @@ fn integral_s(a: f64, b: f64, r: f64) -> f64 {
     let t1 = (b - a) * (sb - a * (a + b) / den);
     let d = b * sa + a * sb;
     let theta = if d != 0.0 {
-        (r * r * (b - a) * (b + a) / d).atan2(sa * sb + a * b)
+        atan2(r * r * (b - a) * (b + a) / d, sa * sb + a * b)
     } else {
         0.0
     };

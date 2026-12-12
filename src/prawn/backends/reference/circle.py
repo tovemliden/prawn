@@ -25,6 +25,7 @@ from the circle's center; in a ring when r_in <= distance <= r_out.
 import math
 from itertools import pairwise
 
+from prawn.backends.reference.atan2 import atan2
 from prawn.backends.reference.composite import COVERAGE_EPS, snap
 from prawn.backends.reference.scanline import SpanSink
 
@@ -53,7 +54,8 @@ def _integral_s(a: float, b: float, r: float) -> float:
         return 0.0
     t1 = (b - a) * (sb - a * (a + b) / den)
     d = b * sa + a * sb
-    theta = math.atan2(r * r * (b - a) * (b + a) / d, sa * sb + a * b) if d != 0.0 else 0.0
+    # prawn's atan2, not math.atan2: part of the raster contract (see the atan2 module).
+    theta = atan2(r * r * (b - a) * (b + a) / d, sa * sb + a * b) if d != 0.0 else 0.0
     return 0.5 * (t1 + r * r * theta)
 
 

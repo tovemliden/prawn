@@ -77,7 +77,9 @@ lanes.
   disc/ring coverage 8 pixels at a time (the scalar code's sorted cut
   points become 7 clamped candidates per pixel, with the same sums; the
   rows of a circle are batched so that small circles fill the lanes).
-  `atan2` has no exact vector form: it stays libm's, per lane.
+  The arctangent is prawn's own (`src/atan2.rs`, DESIGN.md 6: fdlibm's
+  algorithm with only `+ - * /`), evaluated on 8 lanes with each lane's
+  scalar operations, so it is bit-identical to the scalar one.
 * **Unsafe:** the `#[target_feature]` entry points are called only through
   an `Avx512` value, which exists only after detection; masked or
   bounds-checked loads and stores (gather/scatter offsets are asserted in
@@ -107,8 +109,9 @@ parentheses; noise about ±5%):
 
 Where SIMD does not help: the standard bench scenes draw small
 primitives, and their time goes elsewhere (profiles with `perf` on
-`examples/render_dl.rs`). Small circles spend about a quarter of their
-time in libm's `atan2` (kept per lane for exactness), and 512-bit square
+`examples/render_dl.rs`). Small circles spent about a quarter of their
+time in libm's `atan2`, called lane by lane, until prawn defined its own
+(now vectorized; 100 small circles draw ~15% faster), and 512-bit square
 roots and divisions are only a few times faster than scalar ones per
 lane; small rects are bound by scattered memory accesses (the pixel loads
 dominate); lines spend about half and text over 80% of their time in the

@@ -150,8 +150,11 @@ void main() {
 )
 
 _DATAN = """
-// atan and atan2 in double precision (fdlibm's s_atan.c / e_atan2.c; GLSL has
-// no double-precision trigonometry).
+// prawn's atan2 (prawn.backends.reference.atan2: fdlibm's algorithm with
+// only + - * / and comparisons, part of the raster contract), ported
+// operation for operation. Every arithmetic result is `precise`, so the
+// compiler cannot fuse a * b + c into one rounding: the result is then the
+// reference's bit for bit.
 const double ATANHI[4] = double[](
     4.63647609000806093515e-01LF, 7.85398163397448278999e-01LF,
     9.82793723247329054082e-01LF, 1.57079632679489655800e+00LF);
@@ -168,48 +171,53 @@ const double AT[11] = double[](
 const double PI = 3.1415926535897931160E+00LF;
 const double PI_LO = 1.2246467991473531772E-16LF;
 
-double datan_pos(double x) {  // x >= 0 (inf allowed)
-    if (x >= 7.3786976294838206464e19LF) {  // 2^66
-        return ATANHI[3] + ATANLO[3];
+double datan_pos(double x) {  // x >= 0 (inf and NaN allowed)
+    if (x >= 73786976294838206464.0LF) {  // 2^66
+        precise double h = ATANHI[3] + ATANLO[3];
+        return h;
     }
     int id;
+    precise double xr;
     if (x < 0.4375LF) {
-        if (x < 3.7252902984e-09LF) {  // 2^-28
+        if (x < 3.7252902984619140625e-09LF) {  // 2^-28
             return x;
         }
         id = -1;
+        xr = x;
     } else if (x < 1.1875LF) {
         if (x < 0.6875LF) {
             id = 0;
-            x = (2.0LF * x - 1.0LF) / (2.0LF + x);
+            xr = (2.0LF * x - 1.0LF) / (2.0LF + x);
         } else {
             id = 1;
-            x = (x - 1.0LF) / (x + 1.0LF);
+            xr = (x - 1.0LF) / (x + 1.0LF);
         }
     } else if (x < 2.4375LF) {
         id = 2;
-        x = (x - 1.5LF) / (1.0LF + 1.5LF * x);
-    } else {
+        xr = (x - 1.5LF) / (1.0LF + 1.5LF * x);
+    } else {  // also NaN
         id = 3;
-        x = -1.0LF / x;
+        xr = -1.0LF / x;
     }
-    precise double z = x * x;
+    precise double z = xr * xr;
     precise double w = z * z;
     precise double s1 =
         z * (AT[0] + w * (AT[2] + w * (AT[4] + w * (AT[6] + w * (AT[8] + w * AT[10])))));
     precise double s2 = w * (AT[1] + w * (AT[3] + w * (AT[5] + w * (AT[7] + w * AT[9]))));
     if (id < 0) {
-        return x - x * (s1 + s2);
+        precise double r0 = xr - xr * (s1 + s2);
+        return r0;
     }
-    precise double r = ATANHI[id] - ((x * (s1 + s2) - ATANLO[id]) - x);
+    precise double r = ATANHI[id] - ((xr * (s1 + s2) - ATANLO[id]) - xr);
     return r;
 }
 
 double datan2(double y, double x) {
+    precise double h = ATANHI[3] + ATANLO[3];
     if (x == 0.0LF) {
-        return y > 0.0LF ? ATANHI[3] + ATANLO[3] : (y < 0.0LF ? -(ATANHI[3] + ATANLO[3]) : 0.0LF);
+        return y > 0.0LF ? h : (y < 0.0LF ? -h : 0.0LF);
     }
-    double q = abs(y) / abs(x);
+    precise double q = abs(y) / abs(x);
     double z = datan_pos(q);
     if (x > 0.0LF) {
         return y < 0.0LF ? -z : z;

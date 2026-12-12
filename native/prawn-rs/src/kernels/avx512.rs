@@ -73,6 +73,21 @@ impl Avx512 {
         })
     }
 
+    /// `crate::atan2::atan2` on 8 lanes, as the circle kernels evaluate it
+    /// (exposed for the bit-for-bit tests in `tests/simd.rs`).
+    pub fn atan2_8(&self, y: [f64; 8], x: [f64; 8]) -> [f64; 8] {
+        #[cfg(target_arch = "x86_64")]
+        {
+            // SAFETY: `self` exists only after AVX-512 F/BW/VL/DQ detection.
+            unsafe { imp::atan2_lanes(y, x) }
+        }
+        #[cfg(not(target_arch = "x86_64"))]
+        {
+            let _ = (y, x);
+            unreachable!("an Avx512 value cannot exist off x86-64")
+        }
+    }
+
     /// The kernels, if this CPU has AVX-512 F, BW, VL and DQ (ignoring
     /// `PRAWN_RS_DISABLE`). Always None off x86-64.
     ///
@@ -548,6 +563,90 @@ mod imp {
         _mm512_xor_pd(v, _mm512_set1_pd(-0.0))
     }
 
+    /// [`atan2`] on arrays (for tests).
+    #[target_feature(enable = "avx512f,avx512bw,avx512vl,avx512dq")]
+    pub fn atan2_lanes(y: [f64; 8], x: [f64; 8]) -> [f64; 8] {
+        to_array(atan2(load_f64(&y), load_f64(&x)))
+    }
+
+    /// `crate::atan2::atan2(y, x)` per lane, bit for bit: every lane runs
+    /// the scalar operations of its own branch. All branches are evaluated
+    /// for all lanes and the lane's one is selected with masks; the
+    /// comparisons are ordered (false for NaN), as Rust's `<`, `>=`, `==`
+    /// on `f64`, so NaN lanes take the scalar's branches too.
+    #[inline]
+    #[target_feature(enable = "avx512f,avx512bw,avx512vl,avx512dq")]
+    pub(super) fn atan2(y: __m512d, x: __m512d) -> __m512d {
+        use crate::atan2::{AT, ATANHI, ATANLO, HUGE, PI, PI_LO, TINY};
+        let c = _mm512_set1_pd;
+        let zero = _mm512_setzero_pd();
+        let half_pi = c(ATANHI[3] + ATANLO[3]);
+        let abs = |v: __m512d| _mm512_andnot_pd(c(-0.0), v);
+        // atan_pos(|y| / |x|)
+        let q = _mm512_div_pd(abs(y), abs(x));
+        let lt = |v: __m512d, k: f64| _mm512_cmp_pd_mask::<_CMP_LT_OQ>(v, c(k));
+        let m_huge = _mm512_cmp_pd_mask::<_CMP_GE_OQ>(q, c(HUGE));
+        let m_low = lt(q, 0.4375);
+        let m_tiny = m_low & lt(q, TINY);
+        let m_a = !m_low & lt(q, 1.1875);
+        let m0 = m_a & lt(q, 0.6875);
+        let m1 = m_a & !m0;
+        let m2 = !m_low & !m_a & lt(q, 2.4375);
+        // the rest (also NaN): branch 3
+        let x0 = _mm512_div_pd(
+            _mm512_sub_pd(_mm512_mul_pd(c(2.0), q), c(1.0)),
+            _mm512_add_pd(c(2.0), q),
+        );
+        let x1 = _mm512_div_pd(_mm512_sub_pd(q, c(1.0)), _mm512_add_pd(q, c(1.0)));
+        let x2 = _mm512_div_pd(
+            _mm512_sub_pd(q, c(1.5)),
+            _mm512_add_pd(c(1.0), _mm512_mul_pd(c(1.5), q)),
+        );
+        let x3 = _mm512_div_pd(c(-1.0), q);
+        let mut xr = x3;
+        xr = _mm512_mask_mov_pd(xr, m2, x2);
+        xr = _mm512_mask_mov_pd(xr, m1, x1);
+        xr = _mm512_mask_mov_pd(xr, m0, x0);
+        xr = _mm512_mask_mov_pd(xr, m_low, q);
+        let (mut hi, mut lo) = (c(ATANHI[3]), c(ATANLO[3]));
+        for (m, i) in [(m2, 2), (m1, 1), (m0, 0)] {
+            hi = _mm512_mask_mov_pd(hi, m, c(ATANHI[i]));
+            lo = _mm512_mask_mov_pd(lo, m, c(ATANLO[i]));
+        }
+        let z = _mm512_mul_pd(xr, xr);
+        let w = _mm512_mul_pd(z, z);
+        let horner = |coef: &[usize]| {
+            let mut acc = c(AT[*coef.last().unwrap_or(&0)]);
+            for &k in coef.iter().rev().skip(1) {
+                acc = _mm512_add_pd(c(AT[k]), _mm512_mul_pd(w, acc));
+            }
+            acc
+        };
+        let s1 = _mm512_mul_pd(z, horner(&[0, 2, 4, 6, 8, 10]));
+        let s2 = _mm512_mul_pd(w, horner(&[1, 3, 5, 7, 9]));
+        let s12 = _mm512_add_pd(s1, s2);
+        let r_low = _mm512_sub_pd(xr, _mm512_mul_pd(xr, s12));
+        let r_hi = _mm512_sub_pd(
+            hi,
+            _mm512_sub_pd(_mm512_sub_pd(_mm512_mul_pd(xr, s12), lo), xr),
+        );
+        let mut zv = _mm512_mask_mov_pd(r_hi, m_low, r_low);
+        zv = _mm512_mask_mov_pd(zv, m_tiny, q);
+        zv = _mm512_mask_mov_pd(zv, m_huge, half_pi);
+        // quadrant
+        let y_neg = _mm512_cmp_pd_mask::<_CMP_LT_OQ>(y, zero);
+        let y_pos = _mm512_cmp_pd_mask::<_CMP_GT_OQ>(y, zero);
+        let x_pos = _mm512_cmp_pd_mask::<_CMP_GT_OQ>(x, zero);
+        let x_zero = _mm512_cmp_pd_mask::<_CMP_EQ_OQ>(x, zero);
+        let t = _mm512_sub_pd(c(PI), _mm512_sub_pd(zv, c(PI_LO)));
+        let mut out = _mm512_mask_mov_pd(t, x_pos, zv);
+        out = _mm512_mask_mov_pd(out, y_neg, neg(out));
+        // x == 0: +-pi/2 by the sign of y, 0 for y == 0 (and NaN y)
+        let on_axis = _mm512_mask_mov_pd(zero, y_pos, half_pi);
+        let on_axis = _mm512_mask_mov_pd(on_axis, y_neg, neg(half_pi));
+        _mm512_mask_mov_pd(out, x_zero, on_axis)
+    }
+
     /// `circle::integral_s(a, b, r)` on the lanes of `m` (0 elsewhere),
     /// given `sa = s(a, r)` and `sb = s(b, r)`.
     #[inline]
@@ -583,19 +682,11 @@ mod imp {
         let theta = if tm == 0 {
             zero
         } else {
-            // atan2(r * r * (b - a) * (b + a) / d, sa * sb + a * b), per lane
-            // with libm's atan2, as the scalar code (no exact vector atan2).
+            // atan2(r * r * (b - a) * (b + a) / d, sa * sb + a * b): prawn's
+            // atan2, all 8 lanes at once with the scalar operations.
             let y = _mm512_div_pd(_mm512_mul_pd(_mm512_mul_pd(rr, bma), apb), d);
             let x = _mm512_add_pd(_mm512_mul_pd(sa, sb), _mm512_mul_pd(a, b));
-            let (ys, xs) = (to_array(y), to_array(x));
-            let mut t = [0.0f64; 8];
-            let mut bits = tm;
-            while bits != 0 {
-                let l = bits.trailing_zeros() as usize;
-                t[l] = ys[l].atan2(xs[l]);
-                bits &= bits - 1;
-            }
-            load_f64(&t)
+            _mm512_maskz_mov_pd(tm, atan2(y, x))
         };
         // 0.5 * (t1 + r * r * theta)
         let v = _mm512_mul_pd(
