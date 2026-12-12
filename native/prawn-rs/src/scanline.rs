@@ -201,6 +201,19 @@ impl PolyScratch {
                 j = (j + 1).max(floor_i(self.edges[i].y0));
                 continue;
             }
+            // Fast path: every active edge spans the whole row. Then the
+            // only cuts are top and bottom, and the one sub-band holds every
+            // active edge in active order: exactly what the general sweep
+            // below computes, without its sorting and membership bookkeeping
+            // (most rows of lines, strokes and glyphs).
+            if self.active.iter().all(|e| e.y0 <= top && e.y1 >= bottom) {
+                self.members.clear();
+                self.members.extend(0..self.active.len());
+                self.sub_band(k, top, bottom, evenodd, w);
+                self.emit_row(sink, k, j, w);
+                j += 1;
+                continue;
+            }
             self.cuts.clear();
             self.cuts.push(top);
             self.cuts.push(bottom);
