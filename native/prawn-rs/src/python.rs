@@ -9,8 +9,8 @@
 //! internal panic would surface as `RuntimeError`).
 
 use crate::dl::{DisplayList, DlError, Header};
-use crate::kernels::{Scalar, Variant};
-use crate::render::{Options, render as render_dl};
+use crate::kernels::Variant;
+use crate::render::Options;
 use pyo3::buffer::PyUntypedBuffer;
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
@@ -174,9 +174,7 @@ fn render_onto(
         )));
     }
     let mut pixels = copy_out::<u8>(&tb);
-    detached(py, || match kernel {
-        Variant::Scalar => render_dl(&Scalar, &dl, &mut pixels, width, height, opts),
-    })?;
+    detached(py, || kernel.render(&dl, &mut pixels, width, height, opts))?;
     // SAFETY: tb is a writable contiguous buffer of exactly expected ==
     // pixels.len() bytes, still exported (so it cannot have been resized).
     unsafe {
@@ -277,6 +275,22 @@ fn validate(
     )
 }
 
+/// supported(kernel): whether this CPU (and OS) can run the kernel variant
+/// (False for unknown names).
+#[pyfunction]
+fn supported(kernel: &str) -> bool {
+    Variant::from_name(kernel).is_some_and(|v| v.supported())
+}
+
+/// unavailable_reason(kernel): why the variant is unsupported, or None.
+#[pyfunction]
+fn unavailable_reason(kernel: &str) -> Option<String> {
+    match Variant::from_name(kernel) {
+        Some(v) => v.unavailable_reason(),
+        None => Some(format!("unknown kernel {kernel:?}")),
+    }
+}
+
 /// kernels(): the kernel variants this CPU can run, best first.
 #[pyfunction]
 fn kernels() -> Vec<&'static str> {
@@ -296,11 +310,18 @@ fn default_threads() -> usize {
 
 #[pymodule(gil_used = false)]
 fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    // Detect the kernel variants (and read PRAWN_RS_DISABLE) now, once:
+    // renders, which run detached, then never touch the environment.
+    for v in Variant::ALL {
+        v.supported();
+    }
     m.add_function(wrap_pyfunction!(render, m)?)?;
     m.add_function(wrap_pyfunction!(render_bytes, m)?)?;
     m.add_function(wrap_pyfunction!(validate, m)?)?;
     m.add_function(wrap_pyfunction!(validate_bytes, m)?)?;
     m.add_function(wrap_pyfunction!(kernels, m)?)?;
+    m.add_function(wrap_pyfunction!(supported, m)?)?;
+    m.add_function(wrap_pyfunction!(unavailable_reason, m)?)?;
     m.add_function(wrap_pyfunction!(default_threads, m)?)?;
     m.add("FORMAT_VERSION", crate::dl::FORMAT_VERSION)?;
     Ok(())

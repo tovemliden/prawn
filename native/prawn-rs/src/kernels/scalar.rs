@@ -6,6 +6,7 @@
 //! the same expression gives the same bits, and the bytes match.
 
 use super::{Kernels, Paint};
+use crate::circle::{INNER_PARTIAL, OUTER_FULL, cell_area};
 
 /// Coverage at or below this paints nothing; within this of 1 it counts as 1.
 pub const COVERAGE_EPS: f64 = 1e-9;
@@ -61,6 +62,27 @@ pub fn blend_coverage<K: Kernels + ?Sized>(k: &K, px: &mut [u8], cov: &[f64], pa
 }
 
 #[inline]
+pub fn blend_cells<K: Kernels + ?Sized>(
+    k: &K,
+    px: &mut [u8],
+    offsets: &[usize],
+    cov: &[f64],
+    paint: &Paint,
+) {
+    for (&o, &c) in offsets.iter().zip(cov) {
+        if c > COVERAGE_EPS {
+            let c = snap(c);
+            let p = &mut px[o..o + 4];
+            if c == 1.0 && paint.solid {
+                fill_solid(p, paint.rgba);
+            } else {
+                k.blend_span(p, paint, paint.unit_alpha * c);
+            }
+        }
+    }
+}
+
+#[inline]
 pub fn fill_solid(px: &mut [u8], rgba: [u8; 4]) {
     for p in px.chunks_exact_mut(4) {
         p.copy_from_slice(&rgba);
@@ -90,6 +112,46 @@ pub fn prefix_row(cells: &[f64], deltas: &[f64], cov: &mut [f64]) -> f64 {
         *out = run + c;
     }
     run
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline]
+pub fn ring_cells(
+    out: &mut [f64],
+    xs: &[i64],
+    ys: &[i64],
+    flags: &[u8],
+    cx: f64,
+    cy: f64,
+    r_out: f64,
+    r_in: f64,
+) {
+    for (((cov, &i), &j), &f) in out.iter_mut().zip(xs).zip(ys).zip(flags) {
+        let u0 = i as f64 - cx;
+        let y0 = j as f64 - cy;
+        let y1 = y0 + 1.0;
+        let mut c = if f & OUTER_FULL != 0 {
+            1.0
+        } else {
+            cell_area(u0, u0 + 1.0, y0, y1, r_out)
+        };
+        if f & INNER_PARTIAL != 0 {
+            c -= cell_area(u0, u0 + 1.0, y0, y1, r_in);
+        }
+        *cov = c;
+    }
+}
+
+#[inline]
+pub fn edge_cells(cells: &mut [f64], c0: i64, xa: f64, xb: f64, dydx: f64) {
+    for (c, cell) in (c0..).zip(cells.iter_mut()) {
+        let cf = c as f64;
+        let c1f = (c + 1) as f64;
+        let p = if xa > cf { xa } else { cf };
+        let q = if xb < c1f { xb } else { c1f };
+        let left = if cf > xa { cf - xa } else { 0.0 };
+        *cell += dydx * ((q - p) * (c1f - (p + q) * 0.5) + left);
+    }
 }
 
 #[cfg(test)]

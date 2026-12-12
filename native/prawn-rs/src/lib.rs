@@ -2,8 +2,8 @@
 //!
 //! * [`dl`]: the display list, parsed and fully validated (DISPLAYLIST.md 5);
 //! * [`render`]: the band-parallel renderer, generic over [`kernels::Kernels`];
-//! * [`kernels`]: the per-pixel kernels and their variants (`scalar` now;
-//!   SIMD variants plug in there);
+//! * [`kernels`]: the per-pixel kernels and their variants (`scalar`, and
+//!   `avx512` for the `rust-avx512` backend; same bytes);
 //! * [`scanline`], [`circle`], [`rect`], [`stroke`]: the rasterizers, ports
 //!   of the reference backend's (exact coverage, same float operations);
 //! * `python` (feature `python`): the PyO3 module `prawn_rs._native`.

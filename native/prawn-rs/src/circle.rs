@@ -7,6 +7,7 @@
 //! `atan2` and the correctly rounded square root, as in CPython), so the
 //! coverage, and the pixels, are the reference's.
 
+use crate::kernels::Kernels;
 use crate::kernels::scalar::COVERAGE_EPS;
 use crate::scanline::{ceil_i, floor_i};
 use crate::surface::SpanSink;
@@ -148,14 +149,102 @@ fn state(p: Option<Profile>, i: i64) -> u8 {
     }
 }
 
+/// `RingBatch::flags`: the pixel is fully inside the outer disc.
+pub const OUTER_FULL: u8 = 1;
+/// `RingBatch::flags`: the inner disc covers part of the pixel.
+pub const INNER_PARTIAL: u8 = 2;
+
+/// Pixels of one ring waiting to be painted: partly covered ones, as
+/// columns (struct of arrays) for `Kernels::ring_cells`, and fully covered
+/// ones from short runs. Batching the pixels of many rows fills vector
+/// lanes even for small circles, whose runs are a few pixels long. The
+/// pixels are distinct, so the order they are painted in does not change
+/// the result.
+struct RingBatch {
+    xs: [i64; RingBatch::CAP],
+    ys: [i64; RingBatch::CAP],
+    flags: [u8; RingBatch::CAP],
+    cov: [f64; RingBatch::CAP],
+    n: usize,
+    full_xs: [i64; RingBatch::CAP],
+    full_ys: [i64; RingBatch::CAP],
+    n_full: usize,
+}
+
+impl RingBatch {
+    const CAP: usize = 64;
+    const ONES: [f64; RingBatch::CAP] = [1.0; RingBatch::CAP];
+
+    fn new() -> RingBatch {
+        RingBatch {
+            xs: [0; RingBatch::CAP],
+            ys: [0; RingBatch::CAP],
+            flags: [0; RingBatch::CAP],
+            cov: [0.0; RingBatch::CAP],
+            n: 0,
+            full_xs: [0; RingBatch::CAP],
+            full_ys: [0; RingBatch::CAP],
+            n_full: 0,
+        }
+    }
+
+    /// Compute the coverage of the batched pixels and paint them.
+    #[allow(clippy::too_many_arguments)]
+    fn flush<S: SpanSink, K: Kernels + ?Sized>(
+        &mut self,
+        sink: &mut S,
+        k: &K,
+        cx: f64,
+        cy: f64,
+        r_out: f64,
+        r_in: f64,
+    ) {
+        let n = std::mem::take(&mut self.n);
+        if n > 0 {
+            let (xs, ys) = (&self.xs[..n], &self.ys[..n]);
+            k.ring_cells(
+                &mut self.cov[..n],
+                xs,
+                ys,
+                &self.flags[..n],
+                cx,
+                cy,
+                r_out,
+                r_in,
+            );
+            sink.cells(xs, ys, &self.cov[..n]);
+        }
+        let n = std::mem::take(&mut self.n_full);
+        if n > 0 {
+            sink.cells(
+                &self.full_xs[..n],
+                &self.full_ys[..n],
+                &RingBatch::ONES[..n],
+            );
+        }
+    }
+}
+
+/// Fully covered runs at most this long join the batch (one scattered
+/// blend instead of a span each: the runs of small circles are short).
+const SHORT_RUN: i64 = 8;
+
 /// Fill the disc of radius `r` around `(cx, cy)`.
-pub fn fill_disc<S: SpanSink>(sink: &mut S, cx: f64, cy: f64, r: f64, antialias: bool) {
-    fill_ring(sink, cx, cy, -1.0, r, antialias);
+pub fn fill_disc<S: SpanSink, K: Kernels + ?Sized>(
+    sink: &mut S,
+    k: &K,
+    cx: f64,
+    cy: f64,
+    r: f64,
+    antialias: bool,
+) {
+    fill_ring(sink, k, cx, cy, -1.0, r, antialias);
 }
 
 /// Fill the points at distance d from `(cx, cy)` with `r_in <= d <= r_out`.
-pub fn fill_ring<S: SpanSink>(
+pub fn fill_ring<S: SpanSink, K: Kernels + ?Sized>(
     sink: &mut S,
+    k: &K,
     cx: f64,
     cy: f64,
     r_in: f64,
@@ -172,6 +261,7 @@ pub fn fill_ring<S: SpanSink>(
     let width = sink.width();
     let j0 = sink.y_lo().max(floor_i(cy - r_out));
     let j1 = sink.y_hi().min(ceil_i(cy + r_out));
+    let mut batch = RingBatch::new();
     let mut j = j0;
     while j < j1 {
         let y0 = j as f64 - cy;
@@ -207,27 +297,57 @@ pub fn fill_ring<S: SpanSink>(
             if so == 0 || si == 2 {
                 continue;
             }
-            if so == 2 && si == 0 {
+            if !K::BATCH {
+                // Pixel by pixel (the scalar kernels).
+                if so == 2 && si == 0 {
+                    sink.span(j, p, q, 1.0);
+                    continue;
+                }
+                for i in p..q {
+                    let u0 = i as f64 - cx;
+                    let mut cov = if so == 2 {
+                        1.0
+                    } else {
+                        cell_area(u0, u0 + 1.0, y0, y1, r_out)
+                    };
+                    if si == 1 {
+                        cov -= cell_area(u0, u0 + 1.0, y0, y1, r_in);
+                    }
+                    if cov > COVERAGE_EPS {
+                        sink.span(j, i, i + 1, cov);
+                    }
+                }
+                continue;
+            }
+            if so == 2 && si == 0 && q - p > SHORT_RUN {
                 sink.span(j, p, q, 1.0);
                 continue;
             }
+            if so == 2 && si == 0 {
+                for i in p..q {
+                    if batch.n_full == RingBatch::CAP {
+                        batch.flush(sink, k, cx, cy, r_out, r_in);
+                    }
+                    let b = batch.n_full;
+                    (batch.full_xs[b], batch.full_ys[b]) = (i, j);
+                    batch.n_full += 1;
+                }
+                continue;
+            }
+            let flags =
+                if so == 2 { OUTER_FULL } else { 0 } | if si == 1 { INNER_PARTIAL } else { 0 };
             for i in p..q {
-                let u0 = i as f64 - cx;
-                let mut cov = if so == 2 {
-                    1.0
-                } else {
-                    cell_area(u0, u0 + 1.0, y0, y1, r_out)
-                };
-                if si == 1 {
-                    cov -= cell_area(u0, u0 + 1.0, y0, y1, r_in);
+                if batch.n == RingBatch::CAP {
+                    batch.flush(sink, k, cx, cy, r_out, r_in);
                 }
-                if cov > COVERAGE_EPS {
-                    sink.span(j, i, i + 1, cov);
-                }
+                let b = batch.n;
+                (batch.xs[b], batch.ys[b], batch.flags[b]) = (i, j, flags);
+                batch.n += 1;
             }
         }
         j += 1;
     }
+    batch.flush(sink, k, cx, cy, r_out, r_in);
 }
 
 fn ring_sampled<S: SpanSink>(sink: &mut S, cx: f64, cy: f64, r_in: f64, r_out: f64) {

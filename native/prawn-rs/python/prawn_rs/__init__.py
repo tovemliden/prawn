@@ -1,18 +1,22 @@
 """prawn-rs: Rust rasterizer backends for prawn (DESIGN.md 7.2).
 
-Installing this distribution registers the ``rust`` backend through the
-``prawn.backends`` entry-point group, so ``prawn.render(doc)`` picks it up
-automatically (``backend="auto"``) and ``prawn.backends.available()`` lists
-it. It renders exactly what the reference backend renders (the same
-coverage and rounding, so mostly the same bytes), in parallel, with the GIL
-released.
+Installing this distribution registers the ``rust`` and ``rust-avx512``
+backends through the ``prawn.backends`` entry-point group, so
+``prawn.render(doc)`` picks the best available one automatically
+(``backend="auto"``) and ``prawn.backends.available()`` lists them. They
+render exactly what the reference backend renders (the same coverage and
+rounding, so mostly the same bytes), in parallel, with the GIL released.
+``rust-avx512`` gives the same bytes as ``rust`` with AVX-512 kernels; it
+is available only on CPUs with AVX-512 F, BW, VL and DQ (and not when the
+``PRAWN_RS_DISABLE`` environment variable lists ``avx512`` when ``prawn_rs``
+is imported; it is read only then).
 """
 
 from prawn.lower import DisplayList
 from prawn.raster.image import Image
 from prawn_rs import _native
 
-__all__ = ["RustBackend"]
+__all__ = ["RustAvx512Backend", "RustBackend"]
 
 _NATIVE_OPS = frozenset({"FillPolygons", "Circles", "Rects", "Lines", "Polylines"})
 _FALLBACK_OPS = frozenset({"FillPolygons"})
@@ -60,11 +64,15 @@ class RustBackend:
 
     def available(self) -> bool:
         """True when this CPU can run the backend's kernels."""
-        return self._kernel in _native.kernels()
+        return _native.supported(self._kernel)
+
+    def unavailable_reason(self) -> str | None:
+        """Why ``available()`` is False (None when it is True)."""
+        return _native.unavailable_reason(self._kernel)
 
     def __repr__(self) -> str:
         threads = self._threads or None
-        return f"RustBackend(threads={threads}, native_ops={self._native_ops})"
+        return f"{type(self).__name__}(threads={threads}, native_ops={self._native_ops})"
 
     def render(self, display_list: DisplayList, target: Image, *, antialias: bool = True) -> None:
         """Composite ``display_list`` onto ``target`` (validated in Rust first)."""
@@ -91,3 +99,20 @@ class RustBackend:
             antialias,
             self._threads,
         )
+
+
+class RustAvx512Backend(RustBackend):
+    """The ``rust-avx512`` backend: ``rust`` with AVX-512 kernels.
+
+    The same rasterizers and the same bytes as ``RustBackend`` (every
+    vector kernel computes the scalar kernel's float64 operations in the
+    same order), with the pixel loops vectorized: blending and layer
+    compositing, polygon row accumulation and edge coverage, and circle
+    coverage. ``available()`` is False on CPUs without AVX-512 F, BW, VL
+    and DQ, and when ``PRAWN_RS_DISABLE`` lists ``avx512``.
+    """
+
+    name = "rust-avx512"
+    _kernel = "avx512"
+
+    __slots__ = ()

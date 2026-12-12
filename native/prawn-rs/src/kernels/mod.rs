@@ -4,12 +4,19 @@
 //! rasterizer and the compositor reach pixels only through it. The default
 //! methods are the scalar kernels (`scalar`), the exact port of the
 //! reference backend's rounding rule (DESIGN.md 6). A SIMD variant
-//! (`rust-avx512`, `rust-amx`) is a new zero-sized type that overrides the
-//! methods it accelerates, plus one line in [`Variant`]; the scalar code and
-//! the rasterizers stay untouched. Every override must give the same bytes
-//! as the default (the tests compare variants byte for byte).
+//! (`avx512` for `rust-avx512`) is a type that overrides the methods it
+//! accelerates, plus a line in [`Variant`]; the
+//! scalar code stays untouched, and the rasterizers reach the per-pixel
+//! loops only through this trait (with `BATCH` choosing, for circles,
+//! between painting pixel by pixel and in batches). Every override must
+//! give the same bytes as the default (`tests/simd.rs` compares the
+//! variants bit for bit and byte for byte).
 
+pub mod avx512;
 pub mod scalar;
+
+use crate::dl::{DisplayList, DlError};
+use crate::render::{Options, render};
 
 /// A straight-alpha RGBA8 paint, with the values the rounding rule needs.
 #[derive(Debug, Clone, Copy)]
@@ -33,6 +40,12 @@ impl Paint {
 
 /// The pixel kernels. All slices hold whole RGBA8 pixels (length a multiple of 4).
 pub trait Kernels: Sync + Send {
+    /// Whether rasterizers batch scattered pixels (`ring_cells`, then
+    /// `SpanSink::cells` and `blend_cells`) instead of painting pixel by
+    /// pixel. Both give the same bytes; batching pays off only for vector
+    /// kernels (for the scalar ones it costs a few percent).
+    const BATCH: bool = false;
+
     /// Source-over of `paint` at `alpha = unit_alpha * coverage` onto `px`:
     /// each channel becomes `floor(S * alpha + D * (1 - alpha) + 0.5)`.
     #[inline]
@@ -46,6 +59,16 @@ pub trait Kernels: Sync + Send {
     #[inline]
     fn blend_coverage(&self, px: &mut [u8], cov: &[f64], paint: &Paint) {
         scalar::blend_coverage(self, px, cov, paint)
+    }
+
+    /// Source-over of `paint` onto scattered pixels: the pixel at byte
+    /// offset `offsets[k]` of `px` gets raw coverage `cov[k]`, as
+    /// `blend_coverage` would give it. Offsets must be distinct (a pixel
+    /// listed twice may be blended once) and `offsets[k] + 4 <= px.len()`
+    /// (else this panics, as slice indexing does).
+    #[inline]
+    fn blend_cells(&self, px: &mut [u8], offsets: &[usize], cov: &[f64], paint: &Paint) {
+        scalar::blend_cells(self, px, offsets, cov, paint)
     }
 
     /// Composite premultiplied layer pixels `src` onto `dst` at `opacity`:
@@ -64,6 +87,38 @@ pub trait Kernels: Sync + Send {
     fn prefix_row(&self, cells: &[f64], deltas: &[f64], cov: &mut [f64]) -> f64 {
         scalar::prefix_row(cells, deltas, cov)
     }
+
+    /// Ring coverage of pixels `(xs[k], ys[k])`, around `(cx, cy)`:
+    /// `out[k]` becomes 1 if `flags[k]` has `circle::OUTER_FULL`, else the
+    /// outer disc's area in the pixel (`circle::cell_area` with `r_out`,
+    /// on `[x - cx, x - cx + 1] x [y - cy, y - cy + 1]`), minus the inner
+    /// disc's area if `flags[k]` has `circle::INNER_PARTIAL`. (`out`,
+    /// `xs`, `ys` and `flags` have the same length.)
+    #[allow(clippy::too_many_arguments)]
+    #[inline]
+    fn ring_cells(
+        &self,
+        out: &mut [f64],
+        xs: &[i64],
+        ys: &[i64],
+        flags: &[u8],
+        cx: f64,
+        cy: f64,
+        r_out: f64,
+        r_in: f64,
+    ) {
+        scalar::ring_cells(out, xs, ys, flags, cx, cy, r_out, r_in)
+    }
+
+    /// The per-column areas of one polygon edge piece spanning columns
+    /// `c0 .. c0 + cells.len()` (`xa <= xb`, `dydx` its signed height per
+    /// unit of x): `cells[k] += dydx * ((q - p) * (c + 1 - (p + q) / 2) +
+    /// left)` with `c = c0 + k`, `p = max(xa, c)`, `q = min(xb, c + 1)` and
+    /// `left = max(c - xa, 0)`, in the reference's float order.
+    #[inline]
+    fn edge_cells(&self, cells: &mut [f64], c0: i64, xa: f64, xb: f64, dydx: f64) {
+        scalar::edge_cells(cells, c0, xa, xb, dydx)
+    }
 }
 
 /// The portable scalar kernels: the trait's default methods.
@@ -77,14 +132,33 @@ impl Kernels for Scalar {}
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Variant {
     Scalar,
+    /// AVX-512 (F, BW, VL, DQ) kernels, `avx512::Avx512`; x86-64 only.
+    Avx512,
+}
+
+/// Environment variable naming kernel variants to treat as unsupported
+/// (comma-separated names, e.g. `avx512`): forces the fallback paths on a
+/// CPU that has the features, for testing.
+pub const DISABLE_ENV: &str = "PRAWN_RS_DISABLE";
+
+/// Whether `name` is listed in `PRAWN_RS_DISABLE` (read now: variants
+/// read it once, see `avx512::Avx512::new`).
+pub fn disabled_by_env(name: &str) -> bool {
+    std::env::var(DISABLE_ENV).is_ok_and(|v| disabled_in(&v, name))
+}
+
+/// Whether `name` is listed in `list`, a `PRAWN_RS_DISABLE` value.
+pub fn disabled_in(list: &str, name: &str) -> bool {
+    list.split(',').any(|n| n.trim() == name)
 }
 
 impl Variant {
-    pub const ALL: &'static [Variant] = &[Variant::Scalar];
+    pub const ALL: &'static [Variant] = &[Variant::Scalar, Variant::Avx512];
 
     pub fn name(self) -> &'static str {
         match self {
             Variant::Scalar => "scalar",
+            Variant::Avx512 => "avx512",
         }
     }
 
@@ -92,10 +166,43 @@ impl Variant {
         Variant::ALL.iter().copied().find(|v| v.name() == name)
     }
 
-    /// Whether this CPU can run the variant (runtime feature detection).
+    /// Whether this CPU can run the variant (runtime feature detection),
+    /// and it is not disabled by `PRAWN_RS_DISABLE` (as of the first call:
+    /// the answer never changes within a process).
     pub fn supported(self) -> bool {
         match self {
             Variant::Scalar => true,
+            Variant::Avx512 => avx512::Avx512::new().is_some(),
+        }
+    }
+
+    /// Why the variant is unsupported here (None if it is supported).
+    pub fn unavailable_reason(self) -> Option<String> {
+        match self {
+            Variant::Scalar => None,
+            Variant::Avx512 => avx512::Avx512::new().is_none().then(|| {
+                "the CPU lacks AVX-512 F/BW/VL/DQ, or PRAWN_RS_DISABLE lists avx512".into()
+            }),
+        }
+    }
+
+    /// Render with this variant's kernels (an error if the CPU lacks them).
+    pub fn render(
+        self,
+        dl: &DisplayList,
+        target: &mut [u8],
+        width: usize,
+        height: usize,
+        opts: Options,
+    ) -> Result<(), DlError> {
+        match self {
+            Variant::Scalar => render(&Scalar, dl, target, width, height, opts),
+            Variant::Avx512 => match avx512::Avx512::new() {
+                Some(k) => render(&k, dl, target, width, height, opts),
+                None => Err(DlError(
+                    "kernel \"avx512\" is not supported on this CPU".into(),
+                )),
+            },
         }
     }
 }

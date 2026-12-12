@@ -376,7 +376,14 @@ fn run_band<K: Kernels>(
                         && fc[3] != 0
                         && rr > 0.0
                     {
-                        circle::fill_disc(&mut geom.sink(k, &mut *cb, &mut *cbb, fc), x, y, rr, aa);
+                        circle::fill_disc(
+                            &mut geom.sink(k, &mut *cb, &mut *cbb, fc),
+                            k,
+                            x,
+                            y,
+                            rr,
+                            aa,
+                        );
                     }
                     if let Some(sc) = c.stroke.color(u8s, i)
                         && sc[3] != 0
@@ -384,6 +391,7 @@ fn run_band<K: Kernels>(
                     {
                         circle::fill_ring(
                             &mut geom.sink(k, cb, cbb, sc),
+                            k,
                             x,
                             y,
                             rr - hw,

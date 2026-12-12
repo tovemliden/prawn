@@ -15,9 +15,10 @@ classifiers = [
 ]
 
 # The registry (DESIGN.md 7.1) finds backends through this group; the name
-# is the backend's name. `rust-avx512` and `rust-amx` will be added here.
+# is the backend's name. `rust-amx` will be added here.
 [project.entry-points."prawn.backends"]
 rust = "prawn_rs:RustBackend"
+rust-avx512 = "prawn_rs:RustAvx512Backend"
 
 [build-system]
 requires = ["maturin>=1.9,<2"]

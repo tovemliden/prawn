@@ -31,6 +31,26 @@ pub trait SpanSink {
             i = j;
         }
     }
+    /// Pixel `(xs[k], ys[k])` gets raw coverage `cov[k]`; the pixels are
+    /// distinct and inside the sink's rows and columns.
+    fn cells(&mut self, xs: &[i64], ys: &[i64], cov: &[f64]) {
+        cells_as_rows(self, xs, ys, cov)
+    }
+}
+
+/// Group scattered pixels into runs of adjacent pixels of one row, for
+/// `SpanSink::row`: the default of `SpanSink::cells`.
+pub fn cells_as_rows<S: SpanSink + ?Sized>(sink: &mut S, xs: &[i64], ys: &[i64], cov: &[f64]) {
+    let n = xs.len().min(ys.len()).min(cov.len());
+    let mut s = 0;
+    while s < n {
+        let mut e = s + 1;
+        while e < n && ys[e] == ys[s] && xs[e] == xs[e - 1] + 1 {
+            e += 1;
+        }
+        sink.row(ys[s], xs[s], &cov[s..e]);
+        s = e;
+    }
 }
 
 /// The region painted on a surface: `[x_min, x_max) x [y_min, y_max)`.
@@ -130,4 +150,33 @@ impl<K: Kernels + ?Sized> SpanSink for PaintSink<'_, K> {
         let px = self.pixels(y, x0 + first as i64, x0 + last as i64 + 1);
         k.blend_coverage(px, &cov[first..=last], &paint);
     }
+
+    #[inline]
+    fn cells(&mut self, xs: &[i64], ys: &[i64], cov: &[f64]) {
+        if self.paint.rgba[3] == 0 {
+            return;
+        }
+        let mut offsets = [0usize; CELLS];
+        let mut i = 0;
+        let n = xs.len().min(ys.len()).min(cov.len());
+        while i < n {
+            let m = (n - i).min(CELLS);
+            for k in i..i + m {
+                let (x, y) = (xs[k], ys[k]);
+                assert!(0 <= x && x < self.width && self.y_lo <= y && y < self.y_hi);
+                offsets[k - i] = 4 * ((y - self.y_lo) * self.width + x) as usize;
+                if cov[k] > COVERAGE_EPS {
+                    self.bbox.mark(y, x, x + 1);
+                }
+            }
+            let paint = self.paint;
+            let cv = &cov[i..i + m];
+            self.kernels
+                .blend_cells(self.buf, &offsets[..m], cv, &paint);
+            i += m;
+        }
+    }
 }
+
+/// Pixels per `Kernels::blend_cells` call from `PaintSink::cells`.
+const CELLS: usize = 64;

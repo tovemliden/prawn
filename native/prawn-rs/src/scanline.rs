@@ -246,7 +246,7 @@ impl PolyScratch {
                     ei += 1;
                 }
                 if !self.members.is_empty() {
-                    self.sub_band(a, b, evenodd, w);
+                    self.sub_band(k, a, b, evenodd, w);
                 }
             }
             self.emit_row(sink, k, j, w);
@@ -254,7 +254,14 @@ impl PolyScratch {
         }
     }
 
-    fn sub_band(&mut self, a: f64, b: f64, evenodd: bool, width: usize) {
+    fn sub_band<K: Kernels + ?Sized>(
+        &mut self,
+        kern: &K,
+        a: f64,
+        b: f64,
+        evenodd: bool,
+        width: usize,
+    ) {
         self.pieces.clear();
         for &k in &self.members {
             let e = &self.active[k];
@@ -271,7 +278,7 @@ impl PolyScratch {
         // cur.0 >= prev.0, the two orders differ exactly when cur.1 < prev.1.
         let crossing = self.pieces.windows(2).any(|w| w[1].1 < w[0].1);
         if crossing {
-            self.crossing_band(a, b, evenodd, width);
+            self.crossing_band(kern, a, b, evenodd, width);
         } else {
             let h = b - a;
             let mut winding = 0i64;
@@ -285,14 +292,21 @@ impl PolyScratch {
                     winding != 0
                 };
                 if now != inside {
-                    self.edge_area(xa, xb, if now { h } else { -h }, width);
+                    self.edge_area(kern, xa, xb, if now { h } else { -h }, width);
                     inside = now;
                 }
             }
         }
     }
 
-    fn crossing_band(&mut self, a: f64, b: f64, evenodd: bool, width: usize) {
+    fn crossing_band<K: Kernels + ?Sized>(
+        &mut self,
+        kern: &K,
+        a: f64,
+        b: f64,
+        evenodd: bool,
+        width: usize,
+    ) {
         let n = self.pieces.len();
         let h = b - a;
         self.events.clear();
@@ -335,7 +349,7 @@ impl PolyScratch {
             }
             if ev == ev_start {
                 if role != 0 {
-                    self.edge_area(xa, xb, role as f64 * h, width);
+                    self.edge_area(kern, xa, xb, role as f64 * h, width);
                 }
                 winding += d;
                 continue;
@@ -353,14 +367,14 @@ impl PolyScratch {
                 if y > top {
                     let x = clamp(e.xa + e.dx * ((y - e.ya) / e.dy), e.x_max);
                     if role != 0 {
-                        self.edge_area(x_top, x, role as f64 * (y - top), width);
+                        self.edge_area(kern, x_top, x, role as f64 * (y - top), width);
                     }
                     (top, x_top) = (y, x);
                 }
                 role = new_role;
             }
             if role != 0 && b > top {
-                self.edge_area(x_top, xb, role as f64 * (b - top), width);
+                self.edge_area(kern, x_top, xb, role as f64 * (b - top), width);
             }
             winding += d;
         }
@@ -368,7 +382,7 @@ impl PolyScratch {
 
     /// Add, per column, the `h`-signed area of the sub-band right of the edge.
     #[inline]
-    fn edge_area(&mut self, xa: f64, xb: f64, h: f64, width: usize) {
+    fn edge_area<K: Kernels + ?Sized>(&mut self, kern: &K, xa: f64, xb: f64, h: f64, width: usize) {
         let (xa, xb) = if xa > xb { (xb, xa) } else { (xa, xb) };
         let c0 = xa as i64; // xa >= 0: int() is floor
         let wi = width as i64;
@@ -383,14 +397,7 @@ impl PolyScratch {
         } else {
             let dydx = h / (xb - xa);
             let last = c1.min(wi - 1);
-            for c in c0..=last {
-                let cf = c as f64;
-                let c1f = (c + 1) as f64;
-                let p = if xa > cf { xa } else { cf };
-                let q = if xb < c1f { xb } else { c1f };
-                let left = if cf > xa { cf - xa } else { 0.0 };
-                self.cells[c as usize] += dydx * ((q - p) * (c1f - (p + q) * 0.5) + left);
-            }
+            kern.edge_cells(&mut self.cells[c0u..=last as usize], c0, xa, xb, dydx);
             self.touch(c0u, last as usize);
         }
         if c1 + 1 < wi {
