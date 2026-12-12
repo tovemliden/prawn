@@ -2,3 +2,8 @@ target
 corpus
 artifacts
 coverage
+crash-*
+timeout-*
+oom-*
+leak-*
+slow-unit-*

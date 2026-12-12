@@ -1,12 +1,15 @@
 //! Serialized display lists (DISPLAYLIST.md): parse and validate arbitrary
 //! bytes, and render whatever validates, with and without antialiasing, on
 //! one thread and on several (the bands must agree), and with the AVX-512
-//! kernels where the CPU has them (the bytes must agree). Never a panic.
+//! kernels where the CPU has them (the bytes must agree); with the
+//! experimental AMX kernels too, which must give the same bytes whether
+//! every polygon row or none goes through the tiles. Never a panic.
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
 use prawn_rs::dl::DisplayList;
 use prawn_rs::kernels::Scalar;
+use prawn_rs::kernels::amx::{Amx, set_min_cols};
 use prawn_rs::kernels::avx512::Avx512;
 use prawn_rs::render::{Options, render};
 
@@ -42,6 +45,22 @@ fuzz_target!(|data: &[u8]| {
             )
             .unwrap();
             assert_eq!(one, simd, "avx512 == scalar");
+        }
+        if let Some(k) = Amx::new() {
+            // Fixed-point sums: tiles and the vector scan give the same
+            // bits (not necessarily scalar's bytes: rounding ties).
+            let opts = Options {
+                antialias,
+                threads: 1,
+            };
+            let mut tiles = vec![7u8; w * h * 4];
+            let mut scan = vec![7u8; w * h * 4];
+            let old = set_min_cols(0);
+            render(&k, &dl, &mut tiles, w, h, opts).unwrap();
+            set_min_cols(usize::MAX);
+            render(&k, &dl, &mut scan, w, h, opts).unwrap();
+            set_min_cols(old);
+            assert_eq!(tiles, scan, "amx tiles == amx scan");
         }
     }
 });

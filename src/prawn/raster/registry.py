@@ -24,8 +24,11 @@ __all__ = ["ENTRY_POINT_GROUP", "ENV_VAR", "PRIORITY", "available", "clear_cache
 
 ENTRY_POINT_GROUP = "prawn.backends"
 ENV_VAR = "PRAWN_BACKEND"
-PRIORITY: tuple[str, ...] = ("gl", "rust-amx", "rust-avx512", "rust", "reference")
-"""The order in which ``backend="auto"`` tries backends, fastest first."""
+PRIORITY: tuple[str, ...] = ("gl", "rust-avx512", "rust", "reference")
+"""The order in which ``backend="auto"`` tries backends, fastest first.
+
+Backends not listed (``rust-amx``, experimental, and third-party ones) are
+used only by name."""
 
 _lock = threading.Lock()
 _plugins: dict[str, Backend | None] | None = None  # guarded by _lock; None = not loaded yet

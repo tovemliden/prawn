@@ -276,7 +276,8 @@ fn validate(
 }
 
 /// supported(kernel): whether this CPU (and OS) can run the kernel variant
-/// (False for unknown names).
+/// (False for unknown names). For `amx`, the first call asks Linux for the
+/// AMX tile-data permission (once per process).
 #[pyfunction]
 fn supported(kernel: &str) -> bool {
     Variant::from_name(kernel).is_some_and(|v| v.supported())
@@ -291,13 +292,26 @@ fn unavailable_reason(kernel: &str) -> Option<String> {
     }
 }
 
-/// kernels(): the kernel variants this CPU can run, best first.
+/// set_amx_min_cols(n): rows of at least `n` columns use the AMX tiles in
+/// the `amx` variant (default 128; 0 = all, a huge value = none); returns
+/// the previous value. Process-wide, for benchmarks and tests; it cannot
+/// change the output (both paths give the same bits).
+#[pyfunction]
+fn set_amx_min_cols(n: usize) -> usize {
+    crate::kernels::amx::set_min_cols(n)
+}
+
+/// kernels(): the kernel variants this CPU can run, best first, then the
+/// experimental ones (`amx`; asks for the AMX permission, as
+/// `supported("amx")` does).
 #[pyfunction]
 fn kernels() -> Vec<&'static str> {
-    Variant::ALL
-        .iter()
-        .rev()
-        .filter(|v| v.supported())
+    let supported = Variant::ALL.iter().rev().filter(|v| v.supported());
+    let (experimental, regular): (Vec<&Variant>, Vec<&Variant>) =
+        supported.partition(|v| v.experimental());
+    regular
+        .into_iter()
+        .chain(experimental)
         .map(|v| v.name())
         .collect()
 }
@@ -311,9 +325,16 @@ fn default_threads() -> usize {
 #[pymodule(gil_used = false)]
 fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // Detect the kernel variants (and read PRAWN_RS_DISABLE) now, once:
-    // renders, which run detached, then never touch the environment.
+    // renders, which run detached, then never touch the environment. The
+    // AMX permission request waits for the first `supported("amx")` (only
+    // `rust-amx` asks, so merely importing does not enlarge the process's
+    // signal frames); its PRAWN_RS_DISABLE entry is read now.
     for v in Variant::ALL {
-        v.supported();
+        if *v == Variant::Amx {
+            crate::kernels::amx::read_env();
+        } else {
+            v.supported();
+        }
     }
     m.add_function(wrap_pyfunction!(render, m)?)?;
     m.add_function(wrap_pyfunction!(render_bytes, m)?)?;
@@ -321,6 +342,7 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(validate_bytes, m)?)?;
     m.add_function(wrap_pyfunction!(kernels, m)?)?;
     m.add_function(wrap_pyfunction!(supported, m)?)?;
+    m.add_function(wrap_pyfunction!(set_amx_min_cols, m)?)?;
     m.add_function(wrap_pyfunction!(unavailable_reason, m)?)?;
     m.add_function(wrap_pyfunction!(default_threads, m)?)?;
     m.add("FORMAT_VERSION", crate::dl::FORMAT_VERSION)?;

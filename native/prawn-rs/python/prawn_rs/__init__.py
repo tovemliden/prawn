@@ -1,9 +1,10 @@
 """prawn-rs: Rust rasterizer backends for prawn (DESIGN.md 7.2).
 
-Installing this distribution registers the ``rust`` and ``rust-avx512``
-backends through the ``prawn.backends`` entry-point group, so
+Installing this distribution registers the ``rust``, ``rust-avx512`` and
+``rust-amx`` backends through the ``prawn.backends`` entry-point group, so
 ``prawn.render(doc)`` picks the best available one automatically
-(``backend="auto"``) and ``prawn.backends.available()`` lists them. They
+(``backend="auto"``; ``rust-amx`` is experimental and opt-in by name only)
+and ``prawn.backends.available()`` lists them. They
 render exactly what the reference backend renders (the same coverage and
 rounding, so mostly the same bytes), in parallel, with the GIL released.
 ``rust-avx512`` gives the same bytes as ``rust`` with AVX-512 kernels; it
@@ -16,7 +17,7 @@ from prawn.lower import DisplayList
 from prawn.raster.image import Image
 from prawn_rs import _native
 
-__all__ = ["RustAvx512Backend", "RustBackend"]
+__all__ = ["RustAmxBackend", "RustAvx512Backend", "RustBackend"]
 
 _NATIVE_OPS = frozenset({"FillPolygons", "Circles", "Rects", "Lines", "Polylines"})
 _FALLBACK_OPS = frozenset({"FillPolygons"})
@@ -114,5 +115,27 @@ class RustAvx512Backend(RustBackend):
 
     name = "rust-avx512"
     _kernel = "avx512"
+
+    __slots__ = ()
+
+
+class RustAmxBackend(RustBackend):
+    """The ``rust-amx`` backend: experimental, opt-in by name only.
+
+    ``rust-avx512`` with the polygon row accumulation done on Intel AMX
+    tiles (the prefix sum as a multiply by a triangular ones matrix, on
+    64-bit fixed-point deltas split into INT8 limbs: exact integer
+    arithmetic). It is slower than ``rust-avx512`` (DESIGN.md 7.2), so
+    ``backend="auto"`` never picks it; use ``backend="rust-amx"``. Its
+    output can differ from ``rust`` by 1/255 where a blend lands on a
+    rounding tie (exact fixed-point sums instead of sequential float
+    ones). ``available()`` is False without AMX-TILE/AMX-INT8, without
+    the AVX-512 kernels, off x86-64 Linux, when the kernel refuses the
+    tile-data permission (asked on the first ``available()``), or when
+    ``PRAWN_RS_DISABLE`` lists ``amx``; ``unavailable_reason()`` says why.
+    """
+
+    name = "rust-amx"
+    _kernel = "amx"
 
     __slots__ = ()

@@ -4,14 +4,18 @@
 //! rasterizer and the compositor reach pixels only through it. The default
 //! methods are the scalar kernels (`scalar`), the exact port of the
 //! reference backend's rounding rule (DESIGN.md 6). A SIMD variant
-//! (`avx512` for `rust-avx512`) is a type that overrides the methods it
-//! accelerates, plus a line in [`Variant`]; the
+//! (`avx512` for `rust-avx512`, `amx` for the experimental `rust-amx`) is a
+//! type that overrides the methods it accelerates, plus a line in
+//! [`Variant`]; the
 //! scalar code stays untouched, and the rasterizers reach the per-pixel
 //! loops only through this trait (with `BATCH` choosing, for circles,
 //! between painting pixel by pixel and in batches). Every override must
 //! give the same bytes as the default (`tests/simd.rs` compares the
-//! variants bit for bit and byte for byte).
+//! variants bit for bit and byte for byte). The one exception is `amx`,
+//! whose row prefix sum is exact fixed point instead of sequential float64
+//! (see `amx`; `tests/amx.rs` compares it with the scalar fixed-point sum).
 
+pub mod amx;
 pub mod avx512;
 pub mod scalar;
 
@@ -134,6 +138,9 @@ pub enum Variant {
     Scalar,
     /// AVX-512 (F, BW, VL, DQ) kernels, `avx512::Avx512`; x86-64 only.
     Avx512,
+    /// Experimental: AVX-512 plus an AMX row prefix sum, `amx::Amx`;
+    /// x86-64 Linux with AMX-TILE/INT8 and the OS permission.
+    Amx,
 }
 
 /// Environment variable naming kernel variants to treat as unsupported
@@ -153,17 +160,23 @@ pub fn disabled_in(list: &str, name: &str) -> bool {
 }
 
 impl Variant {
-    pub const ALL: &'static [Variant] = &[Variant::Scalar, Variant::Avx512];
+    pub const ALL: &'static [Variant] = &[Variant::Scalar, Variant::Avx512, Variant::Amx];
 
     pub fn name(self) -> &'static str {
         match self {
             Variant::Scalar => "scalar",
             Variant::Avx512 => "avx512",
+            Variant::Amx => "amx",
         }
     }
 
     pub fn from_name(name: &str) -> Option<Variant> {
         Variant::ALL.iter().copied().find(|v| v.name() == name)
+    }
+
+    /// Experimental variants (`amx`) are never chosen automatically.
+    pub fn experimental(self) -> bool {
+        self == Variant::Amx
     }
 
     /// Whether this CPU can run the variant (runtime feature detection),
@@ -173,6 +186,7 @@ impl Variant {
         match self {
             Variant::Scalar => true,
             Variant::Avx512 => avx512::Avx512::new().is_some(),
+            Variant::Amx => amx::Amx::new().is_some(),
         }
     }
 
@@ -183,6 +197,7 @@ impl Variant {
             Variant::Avx512 => avx512::Avx512::new().is_none().then(|| {
                 "the CPU lacks AVX-512 F/BW/VL/DQ, or PRAWN_RS_DISABLE lists avx512".into()
             }),
+            Variant::Amx => amx::Amx::status().err().map(|e| e.reason()),
         }
     }
 
@@ -201,6 +216,12 @@ impl Variant {
                 Some(k) => render(&k, dl, target, width, height, opts),
                 None => Err(DlError(
                     "kernel \"avx512\" is not supported on this CPU".into(),
+                )),
+            },
+            Variant::Amx => match amx::Amx::new() {
+                Some(k) => render(&k, dl, target, width, height, opts),
+                None => Err(DlError(
+                    "kernel \"amx\" is not supported on this CPU".into(),
                 )),
             },
         }

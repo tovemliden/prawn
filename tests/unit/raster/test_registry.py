@@ -67,7 +67,17 @@ def test_reference_is_built_in_and_available(plugins: dict[str, Any]) -> None:
 
 
 def test_priority_order() -> None:
-    assert pw.backends.PRIORITY == ("gl", "rust-amx", "rust-avx512", "rust", "reference")
+    assert pw.backends.PRIORITY == ("gl", "rust-avx512", "rust", "reference")
+
+
+def test_experimental_rust_amx_is_opt_in_by_name(plugins: dict[str, Any]) -> None:
+    # rust-amx is slower than rust-avx512 (DESIGN.md 7.2): registered and
+    # usable by name, never picked by "auto".
+    plugins["rust"] = FakeBackend("rust")
+    plugins["rust-amx"] = FakeBackend("rust-amx")
+    assert pw.backends.get("auto").name == "rust"
+    assert pw.backends.available() == ["rust", "reference", "rust-amx"]
+    assert pw.backends.get("rust-amx").name == "rust-amx"
 
 
 def test_entry_points_are_discovered_and_auto_follows_priority(plugins: dict[str, Any]) -> None:
