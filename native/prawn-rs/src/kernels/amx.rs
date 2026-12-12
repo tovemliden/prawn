@@ -602,8 +602,8 @@ mod imp {
             );
         }
         let mut out = [0i32; 256];
-        for (o, w) in out.iter_mut().zip(tc.0.chunks_exact(4)) {
-            *o = i32::from_le_bytes([w[0], w[1], w[2], w[3]]);
+        for (o, w) in out.iter_mut().zip(tc.0.as_chunks::<4>().0) {
+            *o = i32::from_le_bytes(*w);
         }
         out
     }

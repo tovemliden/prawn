@@ -28,7 +28,7 @@ pub fn blend_span(px: &mut [u8], paint: &Paint, alpha: f64) {
     let cg = g as f64 * alpha;
     let cb = b as f64 * alpha;
     let ca = 255.0 * alpha;
-    for p in px.chunks_exact_mut(4) {
+    for p in px.as_chunks_mut::<4>().0 {
         p[0] = (cr + p[0] as f64 * k + 0.5) as u8;
         p[1] = (cg + p[1] as f64 * k + 0.5) as u8;
         p[2] = (cb + p[2] as f64 * k + 0.5) as u8;
@@ -84,14 +84,19 @@ pub fn blend_cells<K: Kernels + ?Sized>(
 
 #[inline]
 pub fn fill_solid(px: &mut [u8], rgba: [u8; 4]) {
-    for p in px.chunks_exact_mut(4) {
-        p.copy_from_slice(&rgba);
+    for p in px.as_chunks_mut::<4>().0 {
+        *p = rgba;
     }
 }
 
 #[inline]
 pub fn composite_span(dst: &mut [u8], src: &[u8], opacity: f64) {
-    for (d, s) in dst.chunks_exact_mut(4).zip(src.chunks_exact(4)) {
+    for (d, s) in dst
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .zip(src.as_chunks::<4>().0)
+    {
         let sa = s[3];
         if sa == 0 {
             continue;

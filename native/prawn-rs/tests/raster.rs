@@ -20,7 +20,12 @@ fn draw(d: &Dl, w: usize, h: usize, opts: Options) -> Vec<u8> {
 }
 
 fn alpha_sum(px: &[u8]) -> f64 {
-    px.chunks_exact(4).map(|p| p[3] as f64).sum::<f64>() / 255.0
+    px.as_chunks::<4>()
+        .0
+        .iter()
+        .map(|p| p[3] as f64)
+        .sum::<f64>()
+        / 255.0
 }
 
 fn polygon(d: &mut Dl, rgba: [u8; 4], rule: u8, contours: &[&[f32]]) {
@@ -80,7 +85,7 @@ fn evenodd_never_covers_more_than_nonzero_at_crossings() {
     let mut eo = Dl::new(32.0, 32.0);
     polygon(&mut eo, BLACK, 1, &[&star]);
     let (a, b) = (draw(&nz, 32, 32, aa()), draw(&eo, 32, 32, aa()));
-    for (p, q) in a.chunks_exact(4).zip(b.chunks_exact(4)) {
+    for (p, q) in a.as_chunks::<4>().0.iter().zip(b.as_chunks::<4>().0.iter()) {
         assert!(
             q[3] as u16 <= p[3] as u16 + 1,
             "evenodd {} > nonzero {}",
@@ -152,7 +157,12 @@ fn aliased_rendering_samples_pixel_centers() {
         .map(|i| (i % 8, i / 8))
         .collect();
     assert_eq!(on, vec![(1, 2), (2, 2), (3, 2), (4, 2)]);
-    assert!(px.chunks_exact(4).all(|p| p[3] == 0 || p == BLACK));
+    assert!(
+        px.as_chunks::<4>()
+            .0
+            .iter()
+            .all(|p| p[3] == 0 || *p == BLACK)
+    );
 }
 
 #[test]
@@ -168,7 +178,12 @@ fn group_opacity_composites_a_layer() {
     d.op(&[2, 2]);
     let px = draw(&d, 4, 4, aa());
     // 0 * 0.5 + 255 * 0.5 + 0.5 = 128
-    assert!(px.chunks_exact(4).all(|p| p == [128, 128, 128, 255]));
+    assert!(
+        px.as_chunks::<4>()
+            .0
+            .iter()
+            .all(|p| *p == [128, 128, 128, 255])
+    );
 }
 
 fn random_scene(seed: u64, w: f64, h: f64) -> Dl {
@@ -277,7 +292,7 @@ fn every_pixel_stays_premultiplied() {
     for seed in 10..20 {
         let d = random_scene(seed, 40.0, 30.0);
         let px = draw(&d, 40, 30, Options::default());
-        for p in px.chunks_exact(4) {
+        for p in px.as_chunks::<4>().0.iter() {
             assert!(p[0] <= p[3] && p[1] <= p[3] && p[2] <= p[3], "{p:?}");
         }
     }
@@ -302,20 +317,26 @@ fn huge_canvases_and_extreme_coordinates() {
         let mut d = Dl::new(w as f64, h as f64);
         polygon(&mut d, BLACK, 0, &[&[-f, -f, f, -f, f, f, -f, f]]);
         let px = draw(&d, w, h, opts);
-        assert!(px.chunks_exact(4).all(|p| p == BLACK), "aa={aa}");
+        assert!(px.as_chunks::<4>().0.iter().all(|p| *p == BLACK), "aa={aa}");
         // The same through Rects and Circles at the limit.
         let mut d = Dl::new(w as f64, h as f64);
         let p = d.f(&[-f / 2.0, -f / 2.0, f, f]);
         let c = d.b(&BLACK);
         d.op(&[6, 13, 1, p, p + 1, p + 2, p + 3, 1, c, 0, 0, 0, 0]);
-        assert!(draw(&d, w, h, opts).chunks_exact(4).all(|p| p == BLACK));
+        assert!(
+            draw(&d, w, h, opts)
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|p| *p == BLACK)
+        );
     }
     // A band half a pixel high across the whole width: exactly half coverage.
     let mut d = Dl::new(w as f64, h as f64);
     polygon(&mut d, BLACK, 0, &[&[-f, 1.25, f, 1.25, f, 1.75, -f, 1.75]]);
     let px = draw(&d, w, h, opts);
     let row = &px[4 * w..8 * w];
-    assert!(row.chunks_exact(4).all(|p| p == [0, 0, 0, 128]));
+    assert!(row.as_chunks::<4>().0.iter().all(|p| *p == [0, 0, 0, 128]));
     assert!(px[..4 * w].iter().all(|&b| b == 0));
     // A big disc reaching into the canvas paints, one far off it does not,
     // and one at the float32 limit (where float64 cannot resolve the rows:
@@ -347,7 +368,9 @@ fn huge_canvases_and_extreme_coordinates() {
     d.op(&[7, 14, 1, cnt, 3, xy, 1, c, big, 1, 0, f.to_bits(), one, 0]);
     let px = draw(&d, w, h, opts);
     assert!(
-        px.chunks_exact(4)
+        px.as_chunks::<4>()
+            .0
+            .iter()
             .all(|p| p[3] == 255 && p[..3] == [0, 0, 0])
     );
 }

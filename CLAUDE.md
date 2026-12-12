@@ -61,6 +61,11 @@ check that target compiles cleanly too:
      --all-targets --features python -- -D warnings)
 ```
 
+The Rust toolchain is pinned in `native/prawn-rs/rust-toolchain.toml`, and CI
+installs exactly that version. Local checks must use it too (rustup picks it
+up automatically inside `native/prawn-rs`). To upgrade, bump the pin and fix
+any new clippy lints in the same commit.
+
 Run the free-threaded tests in their own environment, never in the shared
 `.venv`: `UV_PROJECT_ENVIRONMENT=.venv-ft uv run --python 3.14t pytest`.
 (`uv run --python 3.14t` alone switches `.venv` to the free-threaded build,

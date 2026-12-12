@@ -1,0 +1,6 @@
+# Pinned so a new stable release (with new clippy lints) can't break CI
+# unannounced. Bump deliberately, fixing any new lints in the same change.
+[toolchain]
+channel = "1.100"
+profile = "minimal"
+components = ["clippy", "rustfmt"]

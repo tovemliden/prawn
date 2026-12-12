@@ -58,7 +58,7 @@ enum Prepared {
 fn y_bounds(xy: &[f32]) -> (f64, f64) {
     let mut lo = f64::INFINITY;
     let mut hi = f64::NEG_INFINITY;
-    for p in xy.chunks_exact(2) {
+    for p in xy.as_chunks::<2>().0 {
         let y = p[1] as f64;
         lo = lo.min(y);
         hi = hi.max(y);
@@ -490,7 +490,9 @@ fn run_band<K: Kernels>(
                         continue;
                     }
                     let pts = xy[2 * it.vertex..2 * (it.vertex + it.n)]
-                        .chunks_exact(2)
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
                         .map(|q| (q[0] as f64, q[1] as f64));
                     if stroke_edges(band, pts, &st, fw, flo, fhi) {
                         let (cb, cbb) = current(buf, &mut base_bbox, &mut stack);

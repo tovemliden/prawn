@@ -57,3 +57,17 @@ select = [
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101"]  # assert is how pytest works
 "native/*/tests/**" = ["S101"]
+
+[tool.ty.analysis]
+# The native backends are separate, optional distributions. The core lint job
+# runs without them installed; their own CI jobs type-check against them.
+allowed-unresolved-imports = ["prawn_rs", "prawn_rs.**", "prawn_gl", "prawn_gl.**"]
+
+[[tool.ty.overrides]]
+# These tests deliberately pass wrong types to native classes. Without the
+# native packages installed, ty can't see those types and would report the
+# `ty: ignore` comments as unused.
+include = ["native/*/tests/**"]
+
+[tool.ty.overrides.rules]
+unused-ignore-comment = "ignore"

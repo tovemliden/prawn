@@ -282,8 +282,10 @@ impl DisplayList {
         let mut words = |n: u64| -> Vec<u32> {
             let n = n as usize;
             let v = data[pos..pos + 4 * n]
-                .chunks_exact(4)
-                .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|c| u32::from_le_bytes(*c))
                 .collect();
             pos += 4 * n;
             v
