@@ -1,7 +1,7 @@
 """prawn-rs: Rust rasterizer backends for prawn (DESIGN.md 7.2).
 
-Installing this distribution registers the ``rust``, ``rust-avx512`` and
-``rust-amx`` backends through the ``prawn.backends`` entry-point group, so
+Installing this distribution registers the ``rust``, ``rust-avx512``,
+``rust-neon`` and ``rust-amx`` backends through the ``prawn.backends`` entry-point group, so
 ``prawn.render(doc)`` picks the best available one automatically
 (``backend="auto"``; ``rust-amx`` is experimental and opt-in by name only)
 and ``prawn.backends.available()`` lists them. They
@@ -10,7 +10,9 @@ rounding, so mostly the same bytes), in parallel, with the GIL released.
 ``rust-avx512`` gives the same bytes as ``rust`` with AVX-512 kernels; it
 is available only on CPUs with AVX-512 F, BW, VL and DQ (and not when the
 ``PRAWN_RS_DISABLE`` environment variable lists ``avx512`` when ``prawn_rs``
-is imported; it is read only then).
+is imported; it is read only then). ``rust-neon`` is the same with NEON
+kernels, on aarch64 (Apple Silicon, ARM servers; ``PRAWN_RS_DISABLE=neon``
+turns it off).
 """
 
 from prawn.errors import ValidationError
@@ -18,7 +20,7 @@ from prawn.lower import DisplayList
 from prawn.raster.image import Image, check_image_size
 from prawn_rs import _native
 
-__all__ = ["RustAmxBackend", "RustAvx512Backend", "RustBackend"]
+__all__ = ["RustAmxBackend", "RustAvx512Backend", "RustBackend", "RustNeonBackend"]
 
 _NATIVE_OPS = frozenset({"FillPolygons", "Circles", "Rects", "Lines", "Polylines"})
 _FALLBACK_OPS = frozenset({"FillPolygons"})
@@ -152,6 +154,23 @@ class RustAvx512Backend(RustBackend):
 
     name = "rust-avx512"
     _kernel = "avx512"
+
+    __slots__ = ()
+
+
+class RustNeonBackend(RustBackend):
+    """The ``rust-neon`` backend: ``rust`` with NEON kernels (aarch64).
+
+    The same rasterizers and the same bytes as ``RustBackend``, with the
+    pixel loops of ``rust-avx512`` on 128-bit NEON vectors (two float64
+    lanes, each computing the scalar kernel's operations in the same
+    order). ``available()`` is True on aarch64 (NEON is part of the
+    architecture), False elsewhere and when ``PRAWN_RS_DISABLE`` lists
+    ``neon``.
+    """
+
+    name = "rust-neon"
+    _kernel = "neon"
 
     __slots__ = ()
 

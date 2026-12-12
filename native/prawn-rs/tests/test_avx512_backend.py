@@ -148,7 +148,8 @@ _DISABLED = textwrap.dedent(
     from prawn.backends.reference import ReferenceBackend
     from prawn_rs import RustAvx512Backend, RustBackend, _native
 
-    assert _native.kernels() == ["scalar"], _native.kernels()
+    assert "avx512" not in _native.kernels(), _native.kernels()
+    assert _native.kernels()[-1] == "scalar", _native.kernels()
     assert "rust-avx512" not in pw.backends.available()
     assert "rust" in pw.backends.available()
     assert not RustAvx512Backend().available()

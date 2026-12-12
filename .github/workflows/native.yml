@@ -25,7 +25,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        # macos-latest and ubuntu-24.04-arm are arm64: the NEON kernels
+        # (rust-neon) are tested there, the x86-64 ones compile out.
+        os: [ubuntu-latest, macos-latest, ubuntu-24.04-arm]
     defaults:
       run:
         working-directory: native/prawn-rs
@@ -34,6 +36,13 @@ jobs:
         with:
           persist-credentials: false
       - uses: astral-sh/setup-uv@v7  # a Python for PyO3's build script (--features python)
+      - name: Install rustup if the image lacks it (ubuntu-24.04-arm)
+        if: runner.os == 'Linux' && runner.arch == 'ARM64'
+        run: |
+          if ! command -v rustup >/dev/null; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          fi
       - name: Install Rust (the runner's rustup)
         run: |
           rustup toolchain install  # the version pinned in rust-toolchain.toml
@@ -42,7 +51,7 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo clippy --all-targets --features python -- -D warnings
-      # AVX-512 and AMX tests print why they check nothing on runners
+      # AVX-512, NEON and AMX tests print why they check nothing on runners
       # without those features (cargo has no skip status).
       - run: cargo test --release
 
@@ -52,7 +61,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest, macos-latest, ubuntu-24.04-arm]
         python: ["3.14", "3.14t"]
     env:
       UV_PYTHON: ${{ matrix.python }}
@@ -61,6 +70,13 @@ jobs:
         with:
           persist-credentials: false
       - uses: astral-sh/setup-uv@v7
+      - name: Install rustup if the image lacks it (ubuntu-24.04-arm)
+        if: runner.os == 'Linux' && runner.arch == 'ARM64'
+        run: |
+          if ! command -v rustup >/dev/null; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          fi
       - name: Install Rust (the runner's rustup, version from rust-toolchain.toml)
         working-directory: native/prawn-rs
         run: rustup toolchain install
@@ -69,8 +85,12 @@ jobs:
         run: uv pip install ./native/prawn-rs
       - name: Show the backends
         run: uv run --no-sync python -c "import prawn as pw; print(pw.backends.available(), '-> auto:', pw.backends.get('auto').name)"
-      # rust-avx512 and rust-amx tests skip with their reason where the CPU lacks them.
+      # rust-avx512, rust-neon and rust-amx tests skip with their reason
+      # where the CPU lacks them; on arm64 the suites cover rust-neon.
       - run: uv run --no-sync pytest native/prawn-rs/tests tests/conformance tests/properties
+      - name: rust vs rust-neon (a first speed number; arm64 only)
+        if: matrix.os != 'ubuntu-latest' && matrix.python == '3.14'
+        run: uv run --no-sync python bench/simd.py --simd rust-neon --sizes 1000 --repeat 5
 
   gl:
     name: prawn-gl on Mesa llvmpipe (Python ${{ matrix.python }})

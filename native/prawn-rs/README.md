@@ -2,8 +2,8 @@
 
 Rust rasterizer backends for [prawn](../../README.md), as a separate
 distribution (Rust crate + PyO3 bindings, built with maturin; Python import
-name `prawn_rs`). Installing it registers the `rust`, `rust-avx512` and
-`rust-amx` backends through the `prawn.backends` entry-point group, so
+name `prawn_rs`). Installing it registers the `rust`, `rust-avx512`,
+`rust-neon` and `rust-amx` backends through the `prawn.backends` entry-point group, so
 `prawn.render(doc)` uses the best available one automatically
 (`backend="auto"`; `rust-amx` is experimental and only used by name), and
 `prawn.backends.available()` lists them. The core
@@ -13,7 +13,7 @@ name `prawn_rs`). Installing it registers the `rust`, `rust-avx512` and
 import prawn as pw
 from prawn_rs import RustAvx512Backend, RustBackend
 
-img = pw.render(doc)  # "auto": rust-avx512 on AVX-512 CPUs, else rust (gl on a GPU first)
+img = pw.render(doc)  # "auto": rust-avx512 / rust-neon if available, else rust (gl on GPUs first)
 img = pw.render(doc, backend=RustBackend(threads=1))  # on the calling thread only
 img = pw.render(doc, backend=RustAvx512Backend())
 ```
@@ -43,7 +43,7 @@ img = pw.render(doc, backend=RustAvx512Backend())
   checks this on mutated lists); malformed input raises
   `prawn.lower.DisplayListError`. Nothing panics across the FFI boundary,
   and the crate has no `unsafe` outside the two buffer copies in
-  `src/python.rs` and the AVX-512 and AMX kernels (below).
+  `src/python.rs` and the AVX-512, NEON and AMX kernels (below).
 * **Parallel, GIL released.** The image is cut into horizontal bands (a few
   per thread) rendered with rayon; each band is computed bit-for-bit as in
   a full render, so the output does not depend on the thread count.
@@ -124,6 +124,50 @@ writing the 4 MB image (~0.1–0.15 ms) is now the largest single cost. Large sp
 polygon rows, disc interiors) are where the vector blending pays: up to
 3×.
 
+## `rust-neon`
+
+The `rust-avx512` kernels on 128-bit NEON vectors (`src/kernels/neon.rs`),
+for aarch64: Apple Silicon and ARM servers. **Same bytes as `rust`**, by
+the same rules: each of the 2 float64 lanes performs the scalar kernel's
+operations in the scalar order; no fused multiply-add (no `vfmaq_f64`, and
+LLVM does not contract separate `vmulq_f64` and `vaddq_f64`: the release
+build has no `fmadd`/`fmla`), no reciprocal estimates, no float32; every
+selection is the scalar comparison plus `vbslq`, never `fmax`/`fmin`
+(their NaN and signed-zero rules differ from the scalar `if`); float to
+byte is `fmin` with 255 and `fcvtzu`, exactly Rust's saturating `as u8`.
+
+* **Available** on every aarch64 build: NEON is part of the architecture
+  (`target_feature = "neon"` is on by default), so there is no runtime
+  detection; never elsewhere (the module compiles to the scalar defaults
+  there). `PRAWN_RS_DISABLE=neon` turns it off, read once at import as for
+  `avx512`.
+* **Kernels:** all of `rust-avx512`'s: blending of spans, coverage rows and
+  scattered pixels (4 pixels per step, widened by table lookup into 8
+  vectors of `[r, g]` / `[b, a]`; tails through a padded copy), layer
+  compositing (16 transparent pixels skipped per test), the row prefix sum
+  (blocks of 8 zero deltas as vector adds, other blocks sequential), edge
+  areas and ring coverage 2 per step, with prawn's `atan2` on 2 lanes. The
+  vector `atan2` selects each lane's branch operands before its one
+  division, so it divides as often as the scalar code. No integer (u8/u16)
+  blending: the rounding rule is float64, and no integer formula
+  reproduces it for every alpha.
+* **Speed: not measured yet.** No ARM machine was available while writing
+  it, and timings under emulation mean nothing. With 2 lanes the gain should
+  come from long spans (big rects, layers, wide polygon rows); for small
+  circles it is uncertain (the vector form visits 6 cut windows per pixel
+  where the scalar one sorts and visits only the distinct cuts). The CI
+  arm64 jobs print `bench/simd.py --simd rust-neon`; a kernel that turns
+  out slower than scalar should lose its override (the trait default is
+  the scalar kernel).
+* **Tests:** `tests/simd_neon.rs` runs the same bit-for-bit kernel checks as
+  `tests/simd.rs` (shared in `tests/simd_cases/`) plus the 2-lane `atan2`
+  and every tail length; `tests/simd_neon_disabled.rs` the disabled path;
+  `tests/test_neon_backend.py` registration, identity with `rust` on random
+  documents and every conformance scene, and the disabled path;
+  `tests/test_differential.py` compares it with the reference on raw
+  display lists; both fuzz targets compare it with scalar. On x86-64 they
+  run under emulation ("Testing on aarch64" below).
+
 ## `rust-amx` (experimental, opt-in by name)
 
 `rust-avx512` with the polygon row prefix sum on Intel AMX tiles
@@ -191,12 +235,12 @@ formulation pays off without AMX (an associative scan, 3 shifted adds per
 |---|---|
 | `src/dl.rs` | display list parsing and validation (owned copies) |
 | `src/render.rs` | band-parallel renderer, generic over the kernels |
-| `src/kernels/` | `Kernels` trait (blending, coverage rows and scattered cells, layer composite, row prefix sum, edge areas, ring coverage) and its variants: `scalar.rs` holds the defaults, `avx512.rs` the AVX-512 kernels, `amx.rs` the experimental AMX row sum |
+| `src/kernels/` | `Kernels` trait (blending, coverage rows and scattered cells, layer composite, row prefix sum, edge areas, ring coverage) and its variants: `scalar.rs` holds the defaults, `avx512.rs` the AVX-512 kernels, `neon.rs` the NEON kernels, `amx.rs` the experimental AMX row sum |
 | `src/scanline.rs`, `circle.rs`, `rect.rs`, `stroke.rs` | rasterizers (ports of the reference) and the line/polyline stroker |
 | `src/surface.rs` | span sinks: where rasterizers send coverage |
 | `src/python.rs` | the `prawn_rs._native` extension module (feature `python`) |
-| `python/prawn_rs/` | `RustBackend`, `RustAvx512Backend`, `RustAmxBackend` (the `Backend` protocol) |
-| `tests/*.rs` | Rust integration tests: hostile lists, mutation fuzzing, raster invariants, memory, SIMD vs scalar |
+| `python/prawn_rs/` | `RustBackend`, `RustAvx512Backend`, `RustNeonBackend`, `RustAmxBackend` (the `Backend` protocol) |
+| `tests/*.rs` | Rust integration tests: hostile lists, mutation fuzzing, raster invariants, memory, SIMD vs scalar (the kernel checks shared by the SIMD variants in `tests/simd_cases/`) |
 | `tests/*.py` | Python tests specific to these backends, and differential tests against the reference |
 | `examples/render_dl.rs` | times a serialized display list with each kernel variant (profiling aid) |
 | `examples/amx_prefix.rs` | times the row prefix sum: AVX-512 float, fixed point, AMX tiles |
@@ -228,8 +272,8 @@ again (it rebuilds; maturin builds the release profile). Each interpreter
 gets its own version-specific wheel (`cp314`, `cp314t`): abi3 cannot
 target free-threaded builds.
 
-Tests (CI runs the Rust checks and the Python tests below on Linux and
-macOS, for 3.14 and 3.14t: `.github/workflows/native.yml`):
+Tests (CI runs the Rust checks and the Python tests below on Linux x86-64,
+macOS arm64 and Linux arm64, for 3.14 and 3.14t: `.github/workflows/native.yml`):
 
 ```sh
 uv run pytest native/prawn-rs/tests            # backend-specific Python tests
@@ -243,6 +287,32 @@ cargo clippy --all-targets --features python -- -D warnings
 cargo fmt --check
 ```
 
+### Testing on aarch64 from an x86-64 machine
+
+The NEON kernels exist only in aarch64 builds. On an x86-64 Linux host the
+Rust tests run under qemu user-mode emulation, with a cross linker (Debian
+or Ubuntu packages; the target is installed for the pinned toolchain):
+
+```sh
+apt-get install -y qemu-user gcc-aarch64-linux-gnu libc6-dev-arm64-cross
+cd native/prawn-rs
+rustup target add aarch64-unknown-linux-gnu
+CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc \
+CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUNNER="qemu-aarch64 -L /usr/aarch64-linux-gnu" \
+cargo test --release --target aarch64-unknown-linux-gnu
+cargo clippy --target aarch64-unknown-linux-gnu --all-targets -- -D warnings
+```
+
+(The variables are not in a `.cargo/config.toml`, so nobody else's build
+depends on a cross linker.) The Python tests can run the same way: build an
+aarch64 wheel with `maturin build --release --target
+aarch64-unknown-linux-gnu -i python3.14` (same linker variable), and run an
+aarch64 CPython (`uv python install cpython-3.14-linux-aarch64-gnu`) under
+`qemu-aarch64` with that wheel, a `prawn` wheel, pytest and hypothesis on
+its path (`QEMU_LD_PREFIX=/usr/aarch64-linux-gnu`; tests that start a
+subprocess need qemu registered with binfmt_misc). Emulated timings say
+nothing about real ARM CPUs.
+
 To profile the kernels without Python, dump a display list
 (`DisplayList.to_bytes()`) and time it with each variant:
 `cargo run --release --example render_dl -- FILE.dl --threads 1`.
@@ -253,8 +323,9 @@ Long randomized runs (not part of the default test run):
 # hypothesis: raw display lists (extreme coordinates, crossings, layers,
 # odd canvas sizes) against the reference, byte for byte
 PRAWN_RS_DIFF_EXAMPLES=30000 uv run pytest native/prawn-rs/tests/test_differential.py
-# hypothesis: random documents, rust-avx512 against rust, byte for byte
+# hypothesis: random documents, rust-avx512 (rust-neon) against rust, byte for byte
 PRAWN_RS_AVX512_EXAMPLES=5000 uv run pytest native/prawn-rs/tests/test_avx512_backend.py
+PRAWN_RS_NEON_EXAMPLES=5000 uv run pytest native/prawn-rs/tests/test_neon_backend.py
 # coverage-guided fuzzing (nightly Rust and `cargo install cargo-fuzz`);
 # targets: display_list (serialized bytes), sections (the in-memory form)
 cd native/prawn-rs/fuzz
@@ -264,15 +335,15 @@ cargo +nightly fuzz run -O sections -- -max_total_time=300
 
 Both fuzz targets parse and validate arbitrary input and render whatever
 validates, with and without antialiasing, on one thread and on several,
-and with the AVX-512 kernels where the CPU has them, and fail on any panic,
-on output that depends on the band split, or on AVX-512 output that
-differs from the scalar output.
+and with the AVX-512 kernels where the CPU has them (the NEON kernels on
+aarch64), and fail on any panic, on output that depends on the band
+split, or on vector output that differs from the scalar output.
 
 The conformance suite (`tests/conformance`) and the raster properties
 (`tests/properties`) parametrize over `prawn.backends.available()`, so they
-run against `rust`, `rust-avx512` and `rust-amx` automatically once they
+run against `rust`, `rust-avx512`, `rust-neon` and `rust-amx` automatically once they
 are installed (and available). Benchmarks: `uv run python bench/run.py --stages raster`
 measures every installed backend and prints the speedups over the
 reference; `uv run python bench/simd.py` compares `rust` and `rust-avx512`
-head to head (and checks that they give the same bytes), `uv run python
+(`rust-neon` on aarch64) head to head (and checks that they give the same bytes), `uv run python
 bench/amx.py` `rust-avx512` and `rust-amx`.

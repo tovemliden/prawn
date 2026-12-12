@@ -4,16 +4,16 @@ High-speed 2D drawing of geometric primitives for Python.
 
 prawn builds a validated SVG model of what you draw, can write it out as SVG,
 and rasterizes it with interchangeable backends: a pure Python reference, and
-optional native ones (Rust, Rust with AVX-512, headless OpenGL, and an
-experimental Intel AMX variant). The core package has no runtime
+optional native ones (Rust, Rust with AVX-512 or NEON, headless OpenGL,
+and an experimental Intel AMX variant). The core package has no runtime
 dependencies.
 
 **Status:** 0.9 API freeze candidate (milestone M5). The public API is
 recorded in [`tests/api/public_api.txt`](tests/api/public_api.txt) and open
 for review before 1.0. Besides the pure Python reference backend there are
 two native distributions, built from source for now:
-[`prawn-rs`](native/prawn-rs/README.md) (backends `rust`, `rust-avx512`
-and the experimental `rust-amx`; M6, M7, M9) and
+[`prawn-rs`](native/prawn-rs/README.md) (backends `rust`, `rust-avx512`,
+`rust-neon` and the experimental `rust-amx`; M6, M7, M9) and
 [`prawn-gl`](native/prawn-gl/README.md) (backend `gl`, headless OpenGL;
 M8).
 See [docs/DESIGN.md](docs/DESIGN.md) for the design and roadmap.
@@ -133,7 +133,7 @@ headless EGL and OpenGL 4.3, e.g. Mesa's `libegl1 libegl-mesa0 libgles2
 libopengl0 libgl1-mesa-dri` on Debian/Ubuntu):
 
 ```sh
-uv pip install /path/to/prawn/native/prawn-rs   # rust, rust-avx512, rust-amx
+uv pip install /path/to/prawn/native/prawn-rs   # rust, rust-avx512, rust-neon, rust-amx
 uv pip install /path/to/prawn/native/prawn-gl   # gl
 ```
 
@@ -141,8 +141,9 @@ uv pip install /path/to/prawn/native/prawn-gl   # gl
 |---|---|---|---|
 | `gl` on a GPU | `prawn-gl` | not measured yet | 1st |
 | `rust-avx512` | `prawn-rs` | 1.0–3.3× `rust` (x86-64 with AVX-512) | 2nd |
-| `rust` | `prawn-rs` | 18–215× the reference (multithreaded) | 3rd |
-| `gl` on a CPU rasterizer (llvmpipe) | `prawn-gl` | 4.5–42× the reference, 1.7–20× slower than `rust` | 4th |
+| `rust-neon` | `prawn-rs` | byte-identical to `rust` (aarch64); speedup not measured yet | 3rd |
+| `rust` | `prawn-rs` | 18–215× the reference (multithreaded) | 4th |
+| `gl` on a CPU rasterizer (llvmpipe) | `prawn-gl` | 4.5–42× the reference, 1.7–20× slower than `rust` | 5th |
 | `reference` | `prawn` | the pure Python oracle | last |
 | `rust-amx` | `prawn-rs` | experimental, 0.5–0.65× `rust-avx512` on polygons | by name only |
 
