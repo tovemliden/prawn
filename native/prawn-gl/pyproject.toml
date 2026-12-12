@@ -1,0 +1,27 @@
+[project]
+name = "prawn-gl"
+version = "0.9.0.dev0"
+description = "Headless OpenGL (EGL) rasterizer backend for prawn: exact coverage, ctypes only."
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = ["prawn"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: Free Threading :: 2 - Beta",
+    "Operating System :: POSIX :: Linux",
+    "Topic :: Multimedia :: Graphics",
+]
+
+# The registry (DESIGN.md 7.1) finds backends through this group; the name
+# is the backend's name.
+[project.entry-points."prawn.backends"]
+gl = "prawn_gl:GLBackend"
+
+[build-system]
+requires = ["uv_build>=0.11,<0.12"]
+build-backend = "uv_build"
+
+[tool.uv.sources]
+prawn = { path = "../..", editable = true }

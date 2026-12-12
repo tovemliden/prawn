@@ -1,0 +1,157 @@
+"""Differential tests: the ``gl`` backend against the reference, on raw display lists.
+
+The conformance suite compares the two on documents, through lowering,
+which only produces well-behaved geometry. Here hypothesis builds display
+lists directly (``prawn.lower.displaylist.Builder``), so they hold what
+lowering would rarely or never emit: coordinates far off the canvas or at
+the float32 limit, degenerate and near-horizontal self-crossing contours
+(where an approximate crossing would be off by up to 10/255), zero and huge
+radii and widths, nested layers, translucent targets and canvases that are
+not the display list's size. The GL backend computes the reference's
+coverage and rounding in double precision, so it must give the same bytes.
+
+Run: ``uv run pytest native/prawn-gl/tests`` (after installing prawn-gl).
+``PRAWN_GL_DIFF_EXAMPLES=5000`` for a long run.
+"""
+
+import array
+import os
+
+import pytest
+from hypothesis import HealthCheck, given, settings
+from hypothesis import strategies as st
+
+import prawn as pw
+from prawn.backends.reference import ReferenceBackend
+from prawn.lower.displaylist import Builder, DisplayList, FillBatch, PaintColumn
+
+pytest.importorskip("prawn_gl")
+from prawn_gl import GLBackend
+
+if not GLBackend().available():
+    pytest.skip("the gl backend is not available here", allow_module_level=True)
+
+F32_MAX = 3.4028234663852886e38
+
+# Mostly near the canvas, sometimes far away or at the float32 limit.
+near = st.floats(-6.0, 30.0, width=32)
+far = st.sampled_from([-1e7, -1e3, -40.0, 1e3, 1e7, 1e20, -1e30, F32_MAX, -F32_MAX])
+coord = st.one_of(near, near, near, far)
+size = st.one_of(
+    st.floats(0.0, 20.0, width=32),
+    st.sampled_from([0.0, 1e-30, 1e-7, 0.5, 1e4, 1e9, F32_MAX / 4, F32_MAX]),
+)
+rgba = st.builds(
+    lambda rgb, a: bytes([*rgb, a]),
+    st.tuples(*[st.integers(0, 255)] * 3),
+    st.one_of(st.integers(1, 255), st.just(255), st.just(0)),
+)
+EXAMPLES = int(os.environ.get("PRAWN_GL_DIFF_EXAMPLES", "300"))
+
+
+def f32s(values: list[float]) -> array.array[float]:
+    return array.array("f", values)
+
+
+def paint(draw: st.DrawFn, n: int) -> PaintColumn:
+    mode = draw(st.sampled_from([0, 1, 2]))
+    if mode == 0:
+        return PaintColumn.none()
+    if mode == 1:
+        return PaintColumn.shared(draw(rgba))
+    return PaintColumn.per_item(b"".join(draw(st.lists(rgba, min_size=n, max_size=n))))
+
+
+@st.composite
+def contour(draw: st.DrawFn) -> list[float]:
+    kind = draw(st.integers(0, 4))
+    if kind == 0:
+        # a near-horizontal self-crossing bow tie (exact crossings matter here)
+        x0, y0 = draw(near), draw(near)
+        dx = draw(st.floats(2.0, 25.0))
+        eps = draw(st.floats(1e-4, 0.3))
+        return [x0, y0, x0 + dx, y0 + eps, x0 + dx, y0, x0, y0 + eps]
+    if kind == 1:
+        # a star: many crossings in one pixel row
+        n = draw(st.sampled_from([5, 7, 9]))
+        cx, cy, r = draw(near), draw(near), draw(st.floats(0.5, 15.0))
+        k = draw(st.sampled_from([2, 3]))
+        import math
+
+        pts = [
+            (cx + r * math.cos(2 * math.pi * k * i / n), cy + r * math.sin(2 * math.pi * k * i / n))
+            for i in range(n)
+        ]
+        return [v for p in pts for v in p]
+    n = draw(st.integers(1, 7))
+    return [v for _ in range(n) for v in (draw(coord), draw(coord))]
+
+
+@st.composite
+def display_lists(draw: st.DrawFn) -> DisplayList:
+    width = draw(st.floats(0.5, 26.0))
+    height = draw(st.floats(0.5, 20.0))
+    bg = draw(st.one_of(st.none(), st.builds(pw.Color, *[st.integers(0, 255)] * 4)))
+    b = Builder(width, height, bg)
+    kinds = ["poly", "poly", "circles", "rects", "begin", "end"]
+    for kind in draw(st.lists(st.sampled_from(kinds), max_size=8)):
+        if kind == "begin":
+            b.layer_begin(draw(st.sampled_from([0.0, 0.25, 0.5, 1.0])))
+        elif kind == "end":
+            if b.depth:
+                b.layer_end()
+        elif kind == "poly":
+            batch = FillBatch()
+            for _ in range(draw(st.integers(1, 3))):
+                contours = draw(st.lists(contour(), min_size=1, max_size=3))
+                batch.add(draw(rgba), draw(st.integers(0, 1)), contours)
+            b.fill_polygons(batch)
+        elif kind == "circles":
+            n = draw(st.integers(0, 4))
+            b.circles(
+                f32s(draw(st.lists(coord, min_size=n, max_size=n))),
+                f32s(draw(st.lists(coord, min_size=n, max_size=n))),
+                f32s(draw(st.lists(size, min_size=n, max_size=n))),
+                paint(draw, n),
+                paint(draw, n),
+                draw(size),
+            )
+        else:
+            n = draw(st.integers(0, 4))
+            b.rects(
+                *(
+                    f32s(draw(st.lists(c, min_size=n, max_size=n)))
+                    for c in (coord, coord, size, size)
+                ),
+                paint(draw, n),
+                paint(draw, n),
+                draw(size),
+                draw(size),
+            )
+    while b.depth:
+        b.layer_end()
+    dl = b.finish()
+    dl.validate()
+    return dl
+
+
+def canvas(data: st.DataObject, dl: DisplayList) -> pw.Image:
+    # Usually the list's own size; sometimes a canvas of another size
+    # (backends draw onto whatever target they are given).
+    w = data.draw(st.sampled_from([-int(-dl.width // 1), 1, 7, 33]))
+    h = data.draw(st.sampled_from([-int(-dl.height // 1), 1, 9, 21]))
+    img = pw.Image(w, h)
+    if data.draw(st.booleans()):
+        img.fill(pw.Color(200, 30, 90, 120))
+    return img
+
+
+@settings(deadline=None, max_examples=EXAMPLES, suppress_health_check=[HealthCheck.too_slow])
+@given(st.data(), st.booleans())
+def test_raw_display_lists_render_byte_identically(data: st.DataObject, antialias: bool) -> None:
+    dl = data.draw(display_lists())
+    ref = canvas(data, dl)
+    out = ref.copy()
+    ReferenceBackend().render(dl, ref, antialias=antialias)
+    GLBackend().render(dl, out, antialias=antialias)
+    assert out == ref
