@@ -278,9 +278,8 @@ fn prefix_row_matches_scalar_bit_for_bit<K: Simd>() {
     }
 }
 
-#[test]
-fn prefix_row_take_matches_prefix_row_and_clears() {
-    let Some(k) = simd() else { return };
+fn prefix_row_take_matches_prefix_row_and_clears<K: Simd>() {
+    let Some(k) = simd::<K>() else { return };
     let mut g = Gen::new(41);
     for case in 0..20_000 {
         let n = g.len();
@@ -878,6 +877,10 @@ macro_rules! suite {
                 #[test]
                 fn prefix_row_matches_scalar_bit_for_bit() {
                     super::prefix_row_matches_scalar_bit_for_bit::<$k>()
+                }
+                #[test]
+                fn prefix_row_take_matches_prefix_row_and_clears() {
+                    super::prefix_row_take_matches_prefix_row_and_clears::<$k>()
                 }
                 #[test]
                 fn prefix_row_uses_the_shortest_slice() {
