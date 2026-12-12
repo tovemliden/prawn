@@ -59,14 +59,31 @@ fn cmp(a: f64, b: f64) -> Ordering {
 
 /// Python's `math.floor` / `math.ceil` to an int, saturating (callers clamp
 /// the result to the canvas, where saturation changes nothing).
+///
+/// Equal to `x.floor() as i64` (and `x.ceil() as i64`) for every `x`, NaN
+/// (0) and infinities included, but without the libm call that `floor` is
+/// on baseline x86_64 (no SSE4.1 `roundsd`): truncate, then step once if
+/// the truncation went the wrong way. A float that `as` saturates already
+/// has no fraction, so the step never applies to a saturated value except
+/// at the ends, where `saturating_*` keeps it.
 #[inline]
 pub fn floor_i(x: f64) -> i64 {
-    x.floor() as i64
+    let t = x as i64;
+    if (t as f64) > x {
+        t.saturating_sub(1)
+    } else {
+        t
+    }
 }
 
 #[inline]
 pub fn ceil_i(x: f64) -> i64 {
-    x.ceil() as i64
+    let t = x as i64;
+    if (t as f64) < x {
+        t.saturating_add(1)
+    } else {
+        t
+    }
 }
 
 /// (x at the top, x at the bottom, index in the active list, direction).
@@ -84,6 +101,7 @@ pub struct PolyScratch {
     pieces: Vec<Piece>,
     events: Vec<(usize, f64, i64)>,
     order: Vec<usize>,
+    xcache: Vec<f64>,
     cells: Vec<f64>,
     deltas: Vec<f64>,
     cov: Vec<f64>,
@@ -186,14 +204,24 @@ impl PolyScratch {
         let mut j = sink.y_lo().max(floor_i(self.edges[0].y0));
         let mut i = 0;
         self.active.clear();
+        // Whether `xcache[m]` holds active edge m's x at this row's top
+        // (its x at the last row's bottom: the same float operations on the
+        // same y, since `(j + 1) as f64 == j as f64 + 1.0`).
+        let mut cached = false;
         while j < y_end {
             let top = j as f64;
             let bottom = top + 1.0;
+            let before = self.active.len();
             while i < n && self.edges[i].y0 < bottom {
                 self.active.push(self.edges[i]);
                 i += 1;
             }
+            let pushed = self.active.len() != before;
+            let before = self.active.len();
             self.active.retain(|e| e.y1 > top);
+            if pushed || self.active.len() != before {
+                cached = false;
+            }
             if self.active.is_empty() {
                 if i >= n {
                     break;
@@ -207,13 +235,13 @@ impl PolyScratch {
             // below computes, without its sorting and membership bookkeeping
             // (most rows of lines, strokes and glyphs).
             if self.active.iter().all(|e| e.y0 <= top && e.y1 >= bottom) {
-                self.members.clear();
-                self.members.extend(0..self.active.len());
-                self.sub_band(k, top, bottom, evenodd, w);
+                self.spanning_band(k, top, bottom, evenodd, w, cached);
+                cached = true;
                 self.emit_row(sink, k, j, w);
                 j += 1;
                 continue;
             }
+            cached = false;
             self.cuts.clear();
             self.cuts.push(top);
             self.cuts.push(bottom);
@@ -267,6 +295,35 @@ impl PolyScratch {
         }
     }
 
+    /// `sub_band` for a row that every active edge spans (members: all of
+    /// them, in active order), taking each edge's x at the top from
+    /// `xcache` when `cached`, and leaving its x at the bottom there.
+    fn spanning_band<K: Kernels + ?Sized>(
+        &mut self,
+        kern: &K,
+        a: f64,
+        b: f64,
+        evenodd: bool,
+        width: usize,
+        cached: bool,
+    ) {
+        self.pieces.clear();
+        if self.xcache.len() < self.active.len() {
+            self.xcache.resize(self.active.len(), 0.0);
+        }
+        for (k, e) in self.active.iter().enumerate() {
+            let xa = if cached {
+                self.xcache[k]
+            } else {
+                clamp(e.xa + e.dx * ((a - e.ya) / e.dy), e.x_max)
+            };
+            let xb = clamp(e.xa + e.dx * ((b - e.ya) / e.dy), e.x_max);
+            self.xcache[k] = xb;
+            self.pieces.push((xa, xb, k, e.dir));
+        }
+        self.walk_pieces(kern, a, b, evenodd, width);
+    }
+
     fn sub_band<K: Kernels + ?Sized>(
         &mut self,
         kern: &K,
@@ -282,6 +339,18 @@ impl PolyScratch {
             let xb = clamp(e.xa + e.dx * ((b - e.ya) / e.dy), e.x_max);
             self.pieces.push((xa, xb, k, e.dir));
         }
+        self.walk_pieces(kern, a, b, evenodd, width);
+    }
+
+    /// Sort the sub-band's pieces and add their areas.
+    fn walk_pieces<K: Kernels + ?Sized>(
+        &mut self,
+        kern: &K,
+        a: f64,
+        b: f64,
+        evenodd: bool,
+        width: usize,
+    ) {
         self.pieces.sort_by(|p, q| {
             cmp(p.0, q.0)
                 .then_with(|| cmp(p.1, q.1))
@@ -443,9 +512,9 @@ impl PolyScratch {
             return;
         }
         let (lo, hi) = (self.kmin, self.kmax + 1);
-        let run = k.prefix_row(
-            &self.cells[lo..hi],
-            &self.deltas[lo..hi],
+        let run = k.prefix_row_take(
+            &mut self.cells[lo..hi],
+            &mut self.deltas[lo..hi],
             &mut self.cov[lo..hi],
         );
         sink.row(y, lo as i64, &self.cov[lo..hi]);
@@ -453,8 +522,6 @@ impl PolyScratch {
             // up to a leaving edge on the right border
             sink.span(y, hi as i64, width as i64, run);
         }
-        self.cells[lo..hi].fill(0.0);
-        self.deltas[lo..hi].fill(0.0);
         self.touched = false;
     }
 
@@ -593,5 +660,61 @@ fn add_edge(
             x_max: width,
             dir,
         });
+    }
+}
+
+#[cfg(test)]
+mod round_tests {
+    use super::{ceil_i, floor_i};
+
+    #[test]
+    fn floor_and_ceil_match_std_casts() {
+        let mut xs = vec![
+            0.0,
+            -0.0,
+            0.5,
+            -0.5,
+            1.0,
+            -1.0,
+            1.5,
+            -1.5,
+            2.0f64.powi(52) + 0.5,
+            2.0f64.powi(53),
+            -(2.0f64.powi(53)),
+            9.2e18,
+            -9.2e18,
+            9.223372036854775e18,
+            -9.223372036854775e18,
+            9.223372036854776e18,
+            -9.223372036854776e18,
+            1e300,
+            -1e300,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NAN,
+            f64::MIN_POSITIVE,
+            -f64::MIN_POSITIVE,
+            f64::EPSILON,
+            1.0 - f64::EPSILON,
+            -1.0 + f64::EPSILON,
+            1023.9999999,
+        ];
+        // a deterministic spread of magnitudes and fractions
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        for _ in 0..200_000 {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            let bits = state;
+            let x = f64::from_bits(bits);
+            if x.is_finite() && x.abs() < 1e25 {
+                xs.push(x);
+            }
+            xs.push((bits % 4_000_000) as f64 / 1024.0 - 2000.0);
+        }
+        for x in xs {
+            assert_eq!(floor_i(x), x.floor() as i64, "floor {x:e}");
+            assert_eq!(ceil_i(x), x.ceil() as i64, "ceil {x:e}");
+        }
     }
 }

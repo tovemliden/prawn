@@ -157,6 +157,11 @@ impl Kernels for Avx512 {
     }
 
     #[inline]
+    fn prefix_row_take(&self, cells: &mut [f64], deltas: &mut [f64], cov: &mut [f64]) -> f64 {
+        unsafe { imp::prefix_row_take(cells, deltas, cov) }
+    }
+
+    #[inline]
     fn ring_cells(
         &self,
         out: &mut [f64],
@@ -510,6 +515,36 @@ mod imp {
             }
             let c = load_f64(&cells[i..i + m]);
             store_f64(&mut cov[i..i + m], _mm512_add_pd(runs, c));
+            i += m;
+        }
+        run
+    }
+
+    /// `prefix_row`, zeroing `cells` and `deltas` as it goes (same sums).
+    #[target_feature(enable = "avx512f,avx512bw,avx512vl,avx512dq")]
+    pub fn prefix_row_take(cells: &mut [f64], deltas: &mut [f64], cov: &mut [f64]) -> f64 {
+        let n = cells.len().min(deltas.len()).min(cov.len());
+        let zero = _mm512_setzero_pd();
+        let mut run = 0.0f64;
+        let mut i = 0;
+        while i < n {
+            let m = (n - i).min(8);
+            let d = load_f64(&deltas[i..i + m]);
+            let mut bits = _mm512_cmp_pd_mask::<_CMP_NEQ_UQ>(d, zero) & first8(m);
+            let mut runs = _mm512_set1_pd(run);
+            if bits != 0 {
+                let ds = to_array(d);
+                while bits != 0 {
+                    let lane = bits.trailing_zeros();
+                    run += ds[lane as usize];
+                    runs = _mm512_mask_mov_pd(runs, 0xffu8 << lane, _mm512_set1_pd(run));
+                    bits &= bits - 1;
+                }
+            }
+            let c = load_f64(&cells[i..i + m]);
+            store_f64(&mut cov[i..i + m], _mm512_add_pd(runs, c));
+            store_f64(&mut cells[i..i + m], zero);
+            store_f64(&mut deltas[i..i + m], zero);
             i += m;
         }
         run

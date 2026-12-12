@@ -243,6 +243,45 @@ fn prefix_row_matches_scalar_bit_for_bit() {
     }
 }
 
+#[test]
+fn prefix_row_take_matches_prefix_row_and_clears() {
+    let Some(k) = simd() else { return };
+    let mut g = Gen::new(41);
+    for case in 0..20_000 {
+        let n = g.len();
+        let cells: Vec<f64> = (0..n)
+            .map(|_| match g.below(4) {
+                0 => 0.0,
+                1 => -0.0,
+                _ => g.range(-1.0, 1.0),
+            })
+            .collect();
+        let deltas: Vec<f64> = (0..n)
+            .map(|_| match g.below(6) {
+                0 => g.range(-1.0, 1.0),
+                1 => -0.0,
+                2 => 1e-300,
+                _ => 0.0,
+            })
+            .collect();
+        let mut want = vec![7.0; n];
+        let run_want = Scalar.prefix_row(&cells, &deltas, &mut want);
+        fn take<K: Kernels>(k: &K, cells: &[f64], deltas: &[f64]) -> [Vec<f64>; 3] {
+            let (mut c, mut d, mut got) = (cells.to_vec(), deltas.to_vec(), vec![7.0; cells.len()]);
+            let run = k.prefix_row_take(&mut c, &mut d, &mut got);
+            [got, vec![run], [c, d].concat()]
+        }
+        let zeros = vec![0.0; 2 * n];
+        for [got, run, cleared] in [take(&Scalar, &cells, &deltas), take(&k, &cells, &deltas)] {
+            assert!(
+                same_bits(&want, &got) && same_bits(&[run_want], &run),
+                "case {case}: cells {cells:?} deltas {deltas:?}"
+            );
+            assert!(same_bits(&cleared, &zeros), "case {case}: not cleared");
+        }
+    }
+}
+
 /// Mismatched lengths: the shortest slice wins, as with the scalar zip.
 #[test]
 fn prefix_row_uses_the_shortest_slice() {

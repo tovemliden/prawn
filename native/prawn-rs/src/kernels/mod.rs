@@ -92,6 +92,18 @@ pub trait Kernels: Sync + Send {
         scalar::prefix_row(cells, deltas, cov)
     }
 
+    /// `prefix_row`, then set `cells[k]` and `deltas[k]` to 0 for the same
+    /// `k` (the shortest of the three slices; the polygon filler's per-row
+    /// reset), in one pass where a kernel can.
+    #[inline]
+    fn prefix_row_take(&self, cells: &mut [f64], deltas: &mut [f64], cov: &mut [f64]) -> f64 {
+        let run = self.prefix_row(cells, deltas, cov);
+        let n = cells.len().min(deltas.len()).min(cov.len());
+        cells[..n].fill(0.0);
+        deltas[..n].fill(0.0);
+        run
+    }
+
     /// Ring coverage of pixels `(xs[k], ys[k])`, around `(cx, cy)`:
     /// `out[k]` becomes 1 if `flags[k]` has `circle::OUTER_FULL`, else the
     /// outer disc's area in the pixel (`circle::cell_area` with `r_out`,
