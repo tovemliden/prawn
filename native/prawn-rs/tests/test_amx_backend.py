@@ -15,6 +15,7 @@ refusing the tile-data permission. The Rust tests (``cargo test``:
 """
 
 import os
+import platform
 import subprocess
 import sys
 import textwrap
@@ -184,7 +185,10 @@ def test_forced_disabled_path() -> None:
     assert out == "ok"
 
 
-@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="arch_prctl is Linux-only")
+@pytest.mark.skipif(
+    not sys.platform.startswith("linux") or platform.machine() != "x86_64",
+    reason="arch_prctl (syscall 158) is x86-64 Linux only",
+)
 def test_import_does_not_request_the_permission() -> None:
     """Only ``rust-amx`` asks for AMX tile data, on its first ``available()``:
     importing prawn_rs, using the other backends or ``auto`` leaves the

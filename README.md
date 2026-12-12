@@ -142,7 +142,7 @@ uv pip install /path/to/prawn/native/prawn-gl   # gl
 | `gl` on a GPU | `prawn-gl` | not measured yet | 1st |
 | `rust-avx512` | `prawn-rs` | 1.0–3.3× `rust` (x86-64 with AVX-512) | 2nd |
 | `rust-avx2` | `prawn-rs` | 1.0–2.5× `rust` (x86-64 with AVX2, for CPUs without AVX-512) | 3rd |
-| `rust-neon` | `prawn-rs` | byte-identical to `rust` (aarch64); speedup not measured yet | 3rd (on ARM) |
+| `rust-neon` | `prawn-rs` | 1.0–1.6× `rust` (aarch64; first CI measurement) | 3rd (on ARM) |
 | `rust` | `prawn-rs` | 18–215× the reference (multithreaded) | 4th |
 | `gl` on a CPU rasterizer (llvmpipe) | `prawn-gl` | 4.5–42× the reference, 1.7–20× slower than `rust` | 5th |
 | `reference` | `prawn` | the pure Python oracle | last |

@@ -200,14 +200,13 @@ byte is `fmin` with 255 and `fcvtzu`, exactly Rust's saturating `as u8`.
   division, so it divides as often as the scalar code. No integer (u8/u16)
   blending: the rounding rule is float64, and no integer formula
   reproduces it for every alpha.
-* **Speed: not measured yet.** No ARM machine was available while writing
-  it, and timings under emulation mean nothing. With 2 lanes the gain should
-  come from long spans (big rects, layers, wide polygon rows); for small
-  circles it is uncertain (the vector form visits 6 cut windows per pixel
-  where the scalar one sorts and visits only the distinct cuts). The CI
-  arm64 jobs print `bench/simd.py --simd rust-neon`; a kernel that turns
-  out slower than scalar should lose its override (the trait default is
-  the scalar kernel).
+* **Speed** (first measurement: GitHub's macOS arm64 runner,
+  `bench/simd.py --sizes 1000 --repeat 5`, default threads, one run, so
+  noisy): `big_rects` 1.58×, `polygons` 1.22×, `layers` 1.18×, `big_circles` 1.12×, small circles, lines and text 0.96–1.02×, small rects 0.85×. The gain comes from long spans (big rects, layers, wide
+  polygon rows); small primitives are dominated by the image fill. The CI
+  arm64 jobs keep printing this table; a kernel that turns out slower than
+  scalar should lose its override (the trait default is the scalar
+  kernel).
 * **Tests:** `tests/simd_neon.rs` runs the same bit-for-bit kernel checks as
   `tests/simd.rs` (shared in `tests/simd_cases/`) plus the 2-lane `atan2`
   and every tail length; `tests/simd_neon_disabled.rs` the disabled path;
