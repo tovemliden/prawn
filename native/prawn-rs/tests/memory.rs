@@ -6,6 +6,8 @@
 //! it may be touched: layers are zero-filled lazily (calloc), and composited
 //! over their painted bounding box only. Without that, this list asks for
 //! 512 x 4 MB = 2 GB of written memory.
+// Peak RSS is read from /proc: Linux only.
+#![cfg(target_os = "linux")]
 
 mod common;
 use common::Dl;

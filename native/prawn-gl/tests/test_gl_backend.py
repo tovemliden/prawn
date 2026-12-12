@@ -124,6 +124,18 @@ def test_hardware_accelerated_follows_the_gl_renderer() -> None:
     assert GLBackend().hardware_accelerated() is (not _renderer.is_software_renderer(name))
 
 
+def test_auto_takes_gl_only_on_hardware() -> None:
+    # DESIGN.md 7.1: software gl (llvmpipe) is 1.7-20x slower than rust, so
+    # auto puts it after the CPU backends and just before reference.
+    order = pw.backends.available()
+    auto = pw.backends.get("auto").name
+    if GLBackend().hardware_accelerated():
+        assert auto == "gl"
+    else:
+        cpu = [n for n in ("rust-avx512", "rust") if n in order]
+        assert auto == (cpu[0] if cpu else "gl")
+
+
 def test_probe_describes_the_setup() -> None:
     text = prawn_gl.probe()
     assert "OpenGL" in text

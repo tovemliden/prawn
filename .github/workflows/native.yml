@@ -1,0 +1,100 @@
+# The native backends (DESIGN.md 7.2, 9.4): separate distributions under
+# native/, tested in their own jobs so the core jobs (ci.yml) stay fast and
+# never depend on a Rust toolchain or a GL driver.
+name: Native backends
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  UV_PYTHON_PREFERENCE: only-managed
+  CARGO_TERM_COLOR: always
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust:
+    name: prawn-rs Rust checks (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    defaults:
+      run:
+        working-directory: native/prawn-rs
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v7  # a Python for PyO3's build script (--features python)
+      - name: Install Rust (the runner's rustup)
+        run: |
+          rustup toolchain install stable --profile minimal -c clippy,rustfmt
+          rustup default stable
+          uv python install 3.14
+          echo "PYO3_PYTHON=$(uv python find 3.14)" >> "$GITHUB_ENV"
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo clippy --all-targets --features python -- -D warnings
+      # AVX-512 and AMX tests print why they check nothing on runners
+      # without those features (cargo has no skip status).
+      - run: cargo test --release
+
+  rust-python:
+    name: prawn-rs conformance (${{ matrix.os }}, Python ${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        python: ["3.14", "3.14t"]
+    env:
+      UV_PYTHON: ${{ matrix.python }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v7
+      - name: Install Rust (the runner's rustup)
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - run: uv sync --locked
+      - name: Build prawn-rs with maturin and install it
+        run: uv pip install ./native/prawn-rs
+      - name: Show the backends
+        run: uv run --no-sync python -c "import prawn as pw; print(pw.backends.available(), '-> auto:', pw.backends.get('auto').name)"
+      # rust-avx512 and rust-amx tests skip with their reason where the CPU lacks them.
+      - run: uv run --no-sync pytest native/prawn-rs/tests tests/conformance tests/properties
+
+  gl:
+    name: prawn-gl on Mesa llvmpipe (Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.14", "3.14t"]
+    env:
+      UV_PYTHON: ${{ matrix.python }}
+      LIBGL_ALWAYS_SOFTWARE: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v7
+      - name: Install headless EGL and Mesa
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libegl1 libegl-mesa0 libgles2 libopengl0 libgl1-mesa-dri
+      - run: uv sync --locked
+      - run: uv pip install ./native/prawn-gl
+      - name: Check that gl is available (fail, not skip, if it is not)
+        run: uv run --no-sync python -c "import prawn_gl, sys; print(prawn_gl.probe()); sys.exit(not prawn_gl.GLBackend().available())"
+      - run: uv run --no-sync pytest native/prawn-gl/tests tests/conformance tests/properties

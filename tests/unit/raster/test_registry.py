@@ -29,6 +29,21 @@ class FakeBackend:
         target.fill("red")
 
 
+class FakeGPUBackend(FakeBackend):
+    """A backend that can tell whether it runs on real hardware (like ``gl``)."""
+
+    def __init__(self, name: str, accelerated: bool | Exception, ok: bool = True) -> None:
+        super().__init__(name, ok)
+        self._accelerated = accelerated
+        self.asked = 0
+
+    def hardware_accelerated(self) -> bool:
+        self.asked += 1
+        if isinstance(self._accelerated, Exception):
+            raise self._accelerated
+        return self._accelerated
+
+
 class FakeEntryPoint:
     def __init__(self, name: str, obj: Any) -> None:
         self.name = name
@@ -78,6 +93,50 @@ def test_experimental_rust_amx_is_opt_in_by_name(plugins: dict[str, Any]) -> Non
     assert pw.backends.get("auto").name == "rust"
     assert pw.backends.available() == ["rust", "reference", "rust-amx"]
     assert pw.backends.get("rust-amx").name == "rust-amx"
+
+
+def test_auto_takes_gl_first_only_on_hardware(plugins: dict[str, Any]) -> None:
+    plugins["rust"] = FakeBackend("rust")
+    plugins["rust-avx512"] = FakeBackend("rust-avx512")
+    plugins["gl"] = FakeGPUBackend("gl", accelerated=True)
+    assert pw.backends.get("auto").name == "gl"
+
+
+@pytest.mark.parametrize("accelerated", [False, RuntimeError("no GL_RENDERER")])
+def test_software_gl_is_demoted_below_the_cpu_backends(
+    plugins: dict[str, Any], accelerated: bool | Exception
+) -> None:
+    # On llvmpipe gl is 1.7-20x slower than rust (DESIGN.md 7.2), but still
+    # 4.5-42x faster than reference: it comes just before reference.
+    gl = FakeGPUBackend("gl", accelerated=accelerated)
+    plugins["gl"] = gl
+    plugins["rust"] = FakeBackend("rust")
+    plugins["rust-avx512"] = FakeBackend("rust-avx512", ok=False)
+    assert pw.backends.get("auto").name == "rust"
+    assert gl.asked >= 1
+    plugins.pop("rust")
+    registry.clear_cache()
+    assert pw.backends.get("auto").name == "gl"
+    # available() keeps listing gl in PRIORITY order; only auto's choice changes
+    assert pw.backends.available() == ["gl", "reference"]
+
+
+def test_auto_order_on_this_kind_of_machine(plugins: dict[str, Any]) -> None:
+    # Everything installed, gl on a software renderer, rust-amx usable: the
+    # measured fastest correct choice is rust-avx512 (DESIGN.md 7.1).
+    plugins["gl"] = FakeGPUBackend("gl", accelerated=False)
+    plugins["rust-amx"] = FakeBackend("rust-amx")
+    plugins["rust-avx512"] = FakeBackend("rust-avx512")
+    plugins["rust"] = FakeBackend("rust")
+    assert pw.backends.get("auto").name == "rust-avx512"
+    assert registry._auto_order() == ["rust-avx512", "rust", "gl", "reference"]
+
+
+def test_auto_order_without_a_hardware_probe(plugins: dict[str, Any]) -> None:
+    # a backend without hardware_accelerated() keeps its PRIORITY place
+    plugins["gl"] = FakeBackend("gl")
+    plugins["rust"] = FakeBackend("rust")
+    assert registry._auto_order() == ["gl", "rust", "reference"]
 
 
 def test_entry_points_are_discovered_and_auto_follows_priority(plugins: dict[str, Any]) -> None:

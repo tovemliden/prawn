@@ -31,7 +31,7 @@ build-backend = "uv_build"
 [tool.pytest]
 minversion = "9.2"
 # native/*/tests skip themselves when their backend is not installed.
-testpaths = ["tests", "native/prawn-rs/tests"]
+testpaths = ["tests", "native/prawn-rs/tests", "native/prawn-gl/tests"]
 addopts = ["-ra", "--import-mode=importlib"]
 pythonpath = ["tests"]
 strict = true

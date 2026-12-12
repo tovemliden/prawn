@@ -8,8 +8,12 @@ loaded once, on first use, and a plugin that fails to load, or does not
 look like a backend, counts as unavailable rather than breaking prawn. A
 plugin cannot replace ``reference``.
 
-``get("auto")`` returns the first available backend in ``PRIORITY``, unless
-the ``PRAWN_BACKEND`` environment variable names one.
+``get("auto")`` returns the first available backend in the auto order,
+unless the ``PRAWN_BACKEND`` environment variable names one. The auto order
+is ``PRIORITY``, except that a backend which has a ``hardware_accelerated()``
+method and reports False there (``gl`` on a software rasterizer such as
+llvmpipe) is tried only after the other backends and just before
+``reference`` (DESIGN.md 7.1).
 """
 
 import os
@@ -25,10 +29,11 @@ __all__ = ["ENTRY_POINT_GROUP", "ENV_VAR", "PRIORITY", "available", "clear_cache
 ENTRY_POINT_GROUP = "prawn.backends"
 ENV_VAR = "PRAWN_BACKEND"
 PRIORITY: tuple[str, ...] = ("gl", "rust-avx512", "rust", "reference")
-"""The order in which ``backend="auto"`` tries backends, fastest first.
+"""The order in which ``backend="auto"`` tries backends, fastest first (measured).
 
-Backends not listed (``rust-amx``, experimental, and third-party ones) are
-used only by name."""
+A backend that reports ``hardware_accelerated() == False`` moves to just
+before ``reference``. Backends not listed (``rust-amx``, experimental and
+slower than ``rust-avx512``, and third-party ones) are used only by name."""
 
 _lock = threading.Lock()
 _plugins: dict[str, Backend | None] | None = None  # guarded by _lock; None = not loaded yet
@@ -81,6 +86,25 @@ def _usable(backend: Backend | None) -> bool:
         return False
 
 
+def _on_hardware(backend: Backend | None) -> bool:
+    """False if the backend says it runs on a software fallback (or its probe fails)."""
+    probe = getattr(backend, "hardware_accelerated", None)
+    if probe is None:
+        return True
+    try:
+        return bool(probe())
+    except Exception:  # a failing probe: assume the slow path
+        return False
+
+
+def _auto_order() -> list[str]:
+    """The usable backends in the order ``backend="auto"`` tries them."""
+    reg = _registry()
+    usable = [n for n in PRIORITY if n != "reference" and n in reg and _usable(reg[n])]
+    fast = [n for n in usable if _on_hardware(reg[n])]
+    return [*fast, *(n for n in usable if n not in fast), "reference"]
+
+
 def available() -> list[str]:
     """Names of the backends that can run here: ``PRIORITY`` order first, then the rest sorted."""
     reg = _registry()
@@ -109,12 +133,7 @@ def get(backend: str | Backend = "auto") -> Backend:
         override = os.environ.get(ENV_VAR, "").strip()
         if override:
             return _named(override, f" (from {ENV_VAR})")
-        reg = _registry()
-        for name in PRIORITY:
-            found = reg.get(name)
-            if found is not None and _usable(found):
-                return found
-        return _named("reference")  # pragma: no cover - reference is always usable
+        return _named(_auto_order()[0])
     if isinstance(backend, Backend):
         if not _usable(backend):
             raise BackendUnavailableError(f"backend {backend.name!r} is not available here")
