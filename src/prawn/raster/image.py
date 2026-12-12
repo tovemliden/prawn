@@ -117,6 +117,30 @@ class Image:
         self._height = h
         self._data = buf
 
+    @classmethod
+    def _adopt(cls, width: int, height: int, data: bytearray) -> Image:
+        """An image that takes ``data`` over without copying it (internal).
+
+        For backends that render straight into a new image's memory
+        (``render_image``, DESIGN.md 7.1): the caller hands over a
+        bytearray of exactly ``4 * width * height`` bytes that nothing
+        else refers to.
+        """
+        w = _dimension(width, "width")
+        h = _dimension(height, "height")
+        check_image_size(w, h)
+        if type(data) is not bytearray:
+            raise ValidationError(f"expected a bytearray, got {describe(data)}", "Image.data")
+        if len(data) != 4 * w * h:
+            raise ValidationError(
+                f"expected {4 * w * h} bytes for {w} x {h} RGBA8, got {len(data)}", "Image.data"
+            )
+        image = cls.__new__(cls)
+        image._width = w
+        image._height = h
+        image._data = data
+        return image
+
     # --- shape and raw access ---
 
     @property

@@ -13,8 +13,9 @@ is available only on CPUs with AVX-512 F, BW, VL and DQ (and not when the
 is imported; it is read only then).
 """
 
+from prawn.errors import ValidationError
 from prawn.lower import DisplayList
-from prawn.raster.image import Image
+from prawn.raster.image import Image, check_image_size
 from prawn_rs import _native
 
 __all__ = ["RustAmxBackend", "RustAvx512Backend", "RustBackend"]
@@ -100,6 +101,42 @@ class RustBackend:
             antialias,
             self._threads,
         )
+
+    def render_image(
+        self, display_list: DisplayList, width: int, height: int, *, antialias: bool = True
+    ) -> Image:
+        """Render ``display_list`` into a new ``width`` x ``height`` Image.
+
+        The same pixels as ``render`` onto a new image, but faster: Rust
+        makes the image and writes each pixel once, band by band, with no
+        zeroed image to allocate and nothing copied (``prawn.render`` uses
+        this; DESIGN.md 7.1).
+        """
+        if not isinstance(display_list, DisplayList):
+            raise TypeError(f"expected a DisplayList, got {type(display_list).__name__}")
+        if not isinstance(antialias, bool):
+            raise TypeError(f"antialias: expected a bool, got {type(antialias).__name__}")
+        for name, value in (("width", width), ("height", height)):
+            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                raise ValidationError(f"expected an int >= 1, got {value!r}", f"Image.{name}")
+        check_image_size(width, height)
+        bg = display_list.background
+        data = _native.render_new(
+            self._kernel,
+            display_list.width,
+            display_list.height,
+            None if bg is None else (bg.r, bg.g, bg.b, bg.a),
+            display_list.n_ops,
+            display_list.ops,
+            display_list.f32,
+            display_list.u32,
+            display_list.u8,
+            width,
+            height,
+            antialias,
+            self._threads,
+        )
+        return Image._adopt(width, height, data)
 
 
 class RustAvx512Backend(RustBackend):

@@ -110,7 +110,7 @@ def to_column(value: object, path: str, *, non_negative: bool = False) -> RawCol
     """A scalar (validated float) or a validated float64 view over fresh private bytes."""
     if isinstance(value, bool):
         raise ValidationError(f"expected a number or a column, got bool {value!r}", path)
-    if isinstance(value, numbers.Real):
+    if type(value) is float or type(value) is int or isinstance(value, numbers.Real):
         f = number(value, path)
         if non_negative and f < 0:
             raise ValidationError(f"must be >= 0, got {f!r}", path)

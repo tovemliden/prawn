@@ -20,6 +20,21 @@ def render(
     antialias: bool = True,
     threads: int = 0,
 ) -> None: ...
+def render_new(
+    kernel: str,
+    width: float,
+    height: float,
+    background: tuple[int, int, int, int] | None,
+    n_ops: int,
+    ops: Buffer,
+    f32s: Buffer,
+    u32s: Buffer,
+    u8s: Buffer,
+    image_width: int,
+    image_height: int,
+    antialias: bool = True,
+    threads: int = 0,
+) -> bytearray: ...
 def render_bytes(
     kernel: str,
     data: Buffer,

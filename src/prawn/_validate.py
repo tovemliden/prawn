@@ -9,9 +9,8 @@ when one model object is built inside another (or inside the Canvas).
 
 import math
 import numbers
-from collections.abc import Generator
-from contextlib import contextmanager
 from enum import StrEnum
+from types import TracebackType
 
 from prawn.errors import ValidationError
 
@@ -42,13 +41,29 @@ def prefixed(err: ValidationError, prefix: str) -> ValidationError:
     return ValidationError(err.message, join(prefix, err.path))
 
 
-@contextmanager
-def validating(root: str) -> Generator[None]:
-    """Prefix the path of any ValidationError raised inside with ``root``."""
-    try:
-        yield
-    except ValidationError as err:
-        raise prefixed(err, root) from None
+class validating:  # used like a function: ``with validating("Name"):``
+    """Prefix the path of any ValidationError raised inside with ``root``.
+
+    A class rather than a ``@contextmanager`` generator: model constructors
+    enter one per object, and a generator costs several times as much.
+    """
+
+    __slots__ = ("root",)
+
+    def __init__(self, root: str) -> None:
+        self.root = root
+
+    def __enter__(self) -> None:
+        return None
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        if isinstance(exc, ValidationError):
+            raise prefixed(exc, self.root) from None
 
 
 def describe(value: object) -> str:
@@ -60,6 +75,10 @@ def describe(value: object) -> str:
 
 def number(value: object, path: str) -> float:
     """A finite float. Accepts int, float and other ``numbers.Real``; rejects bool."""
+    if type(value) is float:  # the common case, without the numbers.Real ABC check
+        if math.isfinite(value):
+            return value
+        raise ValidationError(f"must be finite, got {value!r}", path)
     if isinstance(value, bool) or not isinstance(value, numbers.Real):
         raise ValidationError(f"expected a number, got {describe(value)}", path)
     try:

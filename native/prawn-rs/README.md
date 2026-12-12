@@ -113,8 +113,11 @@ roots and divisions are only a few times faster than scalar ones per
 lane; small rects are bound by scattered memory accesses (the pixel loads
 dominate); lines spend about half and text over 80% of their time in the
 scanline bookkeeping (cutting sub-bands, sorting edges, crossings), which
-is branchy, scalar and order-dependent; at 10³ items a fixed ~1 ms per
-render (target copies, the background) dominates. Large spans (big rects, layers,
+is branchy, scalar and order-dependent. `prawn.render` uses the
+`render_image` fast path (DESIGN.md 7.1): the image is allocated
+uninitialized and written once, band by band, so the ~1 ms per 1024² render
+that copying the target in and out used to cost is gone; at 10² items
+writing the 4 MB image (~0.1–0.15 ms) is now the largest single cost. Large spans (big rects, layers,
 polygon rows, disc interiors) are where the vector blending pays: up to
 3×.
 

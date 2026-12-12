@@ -31,6 +31,7 @@ SVG paints the equivalent ``<g>`` of elements.
 import array
 import math
 import numbers
+import operator
 from collections.abc import Callable, Iterable, Sequence
 
 from prawn.color import Color
@@ -152,20 +153,19 @@ def _device(m: Affine, xy: Sequence[float]) -> list[float]:
     return out
 
 
+def _f32(values: Sequence[float]) -> array.array[float]:
+    """A float32 column (an ``array('f', ...)`` from a list converts fastest)."""
+    return array.array("f", values.tolist() if isinstance(values, memoryview) else values)
+
+
 def _columns(
     m: Affine, xs: Sequence[float], ys: Sequence[float]
 ) -> tuple[array.array[float], array.array[float]]:
     """Transform x and y columns to device-space float32 columns."""
     a, b, c, d, e, f = m.a, m.b, m.c, m.d, m.e, m.f
     if b == 0.0 and c == 0.0:
-        if a == 1.0 and e == 0.0:
-            dx = array.array("f", xs)
-        else:
-            dx = array.array("f", [a * x + e for x in xs])
-        if d == 1.0 and f == 0.0:
-            dy = array.array("f", ys)
-        else:
-            dy = array.array("f", [d * y + f for y in ys])
+        dx = _f32(xs) if a == 1.0 and e == 0.0 else array.array("f", [a * x + e for x in xs])
+        dy = _f32(ys) if d == 1.0 and f == 0.0 else array.array("f", [d * y + f for y in ys])
         return dx, dy
     return (
         array.array("f", [a * x + c * y + e for x, y in zip(xs, ys, strict=True)]),
@@ -555,13 +555,21 @@ class Lowerer:
             x0, y0 = _columns(ctm, xs, ys)
             x1, y1 = _columns(
                 ctm,
-                [x + w for x, w in zip(xs, ws, strict=True)],
-                [y + h for y, h in zip(ys, hs, strict=True)],
+                list(map(operator.add, xs, ws, strict=True)),
+                list(map(operator.add, ys, hs, strict=True)),
             )
-            rx = array.array("f", map(min, x0, x1, strict=True))
-            ry = array.array("f", map(min, y0, y1, strict=True))
-            rw = array.array("f", [abs(b - a) for a, b in zip(x0, x1, strict=True)])
-            rh = array.array("f", [abs(b - a) for a, b in zip(y0, y1, strict=True)])
+            # min(a, b) and abs(b - a) per item. Scaling by a positive factor
+            # and rounding to float32 are monotone, so with ctm.a, ctm.d > 0
+            # (w, h >= 0) x1 >= x0 and y1 >= y0: the same values, cheaper.
+            if ctm.a > 0.0 and ctm.d > 0.0 and ctm.b == 0.0 and ctm.c == 0.0:
+                rx, ry = x0, y0
+                rw = array.array("f", map(operator.sub, x1, x0, strict=True))
+                rh = array.array("f", map(operator.sub, y1, y0, strict=True))
+            else:
+                rx = array.array("f", map(min, x0, x1, strict=True))
+                ry = array.array("f", map(min, y0, y1, strict=True))
+                rw = array.array("f", map(abs, map(operator.sub, x1, x0, strict=True)))
+                rh = array.array("f", map(abs, map(operator.sub, y1, y0, strict=True)))
             wx = g.width * (abs(ctm.a) + abs(ctm.c)) if stroke.visible else 0.0
             wy = g.width * (abs(ctm.b) + abs(ctm.d)) if stroke.visible else 0.0
             if len(rx):

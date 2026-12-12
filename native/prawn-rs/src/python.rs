@@ -13,7 +13,10 @@ use crate::kernels::Variant;
 use crate::render::Options;
 use pyo3::buffer::PyUntypedBuffer;
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
+use pyo3::ffi;
 use pyo3::prelude::*;
+use pyo3::types::PyByteArray;
+use std::mem::MaybeUninit;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 /// `prawn.lower.DisplayListError(msg)`, or ValueError if prawn is not importable.
@@ -215,6 +218,73 @@ fn render(
     render_onto(py, v, dl, target, target_width, target_height, opts)
 }
 
+/// A new image's pixels, handed to the detached render (raw parts of a
+/// bytearray that only `render_new` refers to).
+struct Pixels(*mut MaybeUninit<u8>, usize);
+
+// SAFETY: the memory belongs to a bytearray that nothing else can reach
+// while `render_new` renders into it (see there).
+unsafe impl Send for Pixels {}
+
+/// render_new(kernel, width, height, background, n_ops, ops, f32, u32, u8,
+/// image_width, image_height, antialias, threads) -> bytearray
+///
+/// Validate the display list like `render`, then render it into a new
+/// `image_width` x `image_height` RGBA8 bytearray and return it: no zeroed
+/// image to allocate first and no copies in or out. The bytearray starts
+/// uninitialized, and `render_fresh` writes every byte of it.
+#[pyfunction]
+#[pyo3(signature = (kernel, width, height, background, n_ops, ops, f32s, u32s, u8s, image_width, image_height, antialias = true, threads = 0))]
+#[allow(clippy::too_many_arguments)]
+fn render_new<'py>(
+    py: Python<'py>,
+    kernel: &str,
+    width: f64,
+    height: f64,
+    background: Option<(u8, u8, u8, u8)>,
+    n_ops: &Bound<'py, PyAny>,
+    ops: &Bound<'py, PyAny>,
+    f32s: &Bound<'py, PyAny>,
+    u32s: &Bound<'py, PyAny>,
+    u8s: &Bound<'py, PyAny>,
+    image_width: usize,
+    image_height: usize,
+    antialias: bool,
+    threads: usize,
+) -> PyResult<Bound<'py, PyByteArray>> {
+    let v = variant(kernel)?;
+    let dl = load(py, width, height, background, n_ops, ops, f32s, u32s, u8s)?;
+    let len = image_width
+        .checked_mul(image_height)
+        .and_then(|n| n.checked_mul(4))
+        .filter(|&n| n > 0 && n <= isize::MAX as usize)
+        .ok_or_else(|| PyValueError::new_err("bad image size"))?;
+    // SAFETY: with a NULL source CPython allocates `len` bytes and leaves
+    // them uninitialized (a new reference, or NULL with an exception set).
+    let obj = unsafe {
+        Bound::from_owned_ptr_or_err(
+            py,
+            ffi::PyByteArray_FromStringAndSize(std::ptr::null(), len as ffi::Py_ssize_t),
+        )?
+    };
+    let image = obj.cast_into::<PyByteArray>()?;
+    // SAFETY: `image` is a bytearray of `len` > 0 bytes.
+    let ptr = unsafe { ffi::PyByteArray_AsString(image.as_ptr()) } as *mut MaybeUninit<u8>;
+    let pixels = Pixels(ptr, len);
+    let opts = Options { antialias, threads };
+    detached(py, move || {
+        let pixels = pixels;
+        // SAFETY: the bytearray was created above and only `image` refers
+        // to it, held for the whole call: no Python code can read, write or
+        // resize it until it is returned, so the detached render has the
+        // `len` bytes to itself. They may be uninitialized, which
+        // MaybeUninit allows; render_fresh writes every one.
+        let buf = unsafe { std::slice::from_raw_parts_mut(pixels.0, pixels.1) };
+        v.render_fresh(&dl, buf, image_width, image_height, opts)
+    })?;
+    Ok(image)
+}
+
 /// render_bytes(kernel, data, target, target_width, target_height, antialias, threads):
 /// the same for a serialized display list (`DisplayList.to_bytes()`).
 #[pyfunction]
@@ -337,6 +407,7 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
         }
     }
     m.add_function(wrap_pyfunction!(render, m)?)?;
+    m.add_function(wrap_pyfunction!(render_new, m)?)?;
     m.add_function(wrap_pyfunction!(render_bytes, m)?)?;
     m.add_function(wrap_pyfunction!(validate, m)?)?;
     m.add_function(wrap_pyfunction!(validate_bytes, m)?)?;

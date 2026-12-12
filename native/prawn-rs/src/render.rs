@@ -18,6 +18,8 @@ use crate::scanline::PolyScratch;
 use crate::stroke::{Pieces, ROUND_TOLERANCE, StrokeStyle};
 use crate::surface::{BBox, PaintSink};
 use rayon::prelude::*;
+use std::mem::MaybeUninit;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 /// Explicit thread counts above this share one pool of this size.
@@ -186,6 +188,68 @@ pub fn render<K: Kernels>(
     height: usize,
     opts: Options,
 ) -> Result<(), DlError> {
+    // SAFETY: MaybeUninit<u8> has u8's layout, and Init::Keep only ever
+    // writes initialized bytes through this view.
+    let t = unsafe { &mut *(target as *mut [u8] as *mut [MaybeUninit<u8>]) };
+    render_into(k, dl, t, width, height, opts, false)
+}
+
+/// Render `dl` into `target`, a new image whose bytes are uninitialized:
+/// every byte is written (never read first), giving exactly what `render`
+/// gives on a zeroed buffer. Each band is initialized just before its ops
+/// run, so the image is written once, while its band is in cache; an
+/// opaque background that covers the whole image is written directly.
+pub fn render_fresh<K: Kernels>(
+    k: &K,
+    dl: &DisplayList,
+    target: &mut [MaybeUninit<u8>],
+    width: usize,
+    height: usize,
+    opts: Options,
+) -> Result<(), DlError> {
+    render_into(k, dl, target, width, height, opts, true)
+}
+
+/// How a band's memory is set up before its ops run.
+#[derive(Clone, Copy)]
+enum Init {
+    /// Initialized by the caller (`render`): leave it.
+    Keep,
+    /// Transparent black, the start of a new image.
+    Zero,
+    /// An opaque background covering the whole image: the result of
+    /// painting it on a new image, so its op is skipped.
+    Solid([u8; 4]),
+}
+
+/// Initialize `buf` per `init` and view it as bytes.
+fn init_band(buf: &mut [MaybeUninit<u8>], init: Init) -> &mut [u8] {
+    match init {
+        Init::Keep => {}
+        Init::Zero => buf.fill(MaybeUninit::new(0)),
+        Init::Solid(px) if px.iter().all(|&b| b == px[0]) => buf.fill(MaybeUninit::new(px[0])),
+        Init::Solid(px) => {
+            let px = px.map(MaybeUninit::new);
+            for c in buf.as_chunks_mut::<4>().0 {
+                *c = px;
+            }
+        }
+    }
+    // SAFETY: Keep: the caller's buffer was initialized (it came from a
+    // &mut [u8] in `render`); Zero and Solid wrote every byte (bands are
+    // whole rows, a multiple of 4 bytes long).
+    unsafe { &mut *(buf as *mut [MaybeUninit<u8>] as *mut [u8]) }
+}
+
+fn render_into<K: Kernels>(
+    k: &K,
+    dl: &DisplayList,
+    target: &mut [MaybeUninit<u8>],
+    width: usize,
+    height: usize,
+    opts: Options,
+    fresh: bool,
+) -> Result<(), DlError> {
     let expected = width
         .checked_mul(height)
         .and_then(|n| n.checked_mul(4))
@@ -202,47 +266,112 @@ pub fn render<K: Kernels>(
     if width > i32::MAX as usize || height > i32::MAX as usize {
         return Err(DlError("image too large".into()));
     }
+    let init = match dl.header.background {
+        _ if !fresh => Init::Keep,
+        // Opaque and covering every pixel completely (the document is at
+        // least as large as the image): painting it on a new image gives
+        // exactly the background color everywhere.
+        Some(bg)
+            if bg[3] == 255
+                && dl.header.width >= width as f64
+                && dl.header.height >= height as f64 =>
+        {
+            Init::Solid(bg)
+        }
+        _ => Init::Zero,
+    };
+    let paint_background = !matches!(init, Init::Solid(_));
     let stride = 4 * width;
     if opts.threads == 1 {
         // On the calling thread only: one band, no rayon.
         let prep = prepare(dl, false);
         let mut band = Band::new();
+        let buf = init_band(target, init);
         run_band(
             k,
             dl,
             &prep,
-            target,
+            buf,
             width,
             0,
             height,
             opts.antialias,
+            paint_background,
             &mut band,
         );
         return Ok(());
     }
-    let mut run = move || {
-        let prep = prepare(dl, true);
-        // A few bands per thread for balance; at least 8 rows each.
-        let bands = (rayon::current_num_threads() * 4)
-            .min(height.div_ceil(8))
-            .max(1);
-        let rows = height.div_ceil(bands);
-        target
-            .par_chunks_mut(rows * stride)
-            .enumerate()
-            .for_each(|(b, buf)| {
-                let lo = b * rows;
-                let hi = lo + buf.len() / stride;
-                let mut band = Band::new();
-                run_band(k, dl, &prep, buf, width, lo, hi, opts.antialias, &mut band);
-            });
+    let pool = pool(opts.threads.min(MAX_THREADS));
+    let n_threads = match &pool {
+        Some(p) => p.current_num_threads(),
+        None => rayon::current_num_threads(),
     };
-    match (opts.threads, pool(opts.threads.min(MAX_THREADS))) {
-        (n, Some(p)) if n > 1 => p.install(run),
-        _ => run(), // rayon's global pool (one thread per core)
+    // Item bounds in parallel only when there are many items: below that a
+    // pool round trip costs more than the work.
+    let parallel_prep = dl.ops.iter().any(|op| match op {
+        Op::FillPolygons(f) => f.n_items >= PARALLEL_PREP_ITEMS,
+        _ => false,
+    });
+    let prep = match (&pool, parallel_prep) {
+        (_, false) => prepare(dl, false),
+        (Some(p), true) => p.install(|| prepare(dl, true)),
+        (None, true) => prepare(dl, true),
+    };
+    // A few bands per thread for balance; at least 8 rows each.
+    let n_bands = (n_threads * 4).min(height.div_ceil(8)).max(1);
+    let rows = height.div_ceil(n_bands);
+    // Bands are claimed in order from a shared counter by the calling thread
+    // and by up to `n_threads - 1` pool workers. The caller starts at once,
+    // so a small image is not delayed by workers waking up: a worker that
+    // arrives late finds no band left and returns.
+    let bands: Vec<Mutex<Option<&mut [MaybeUninit<u8>]>>> = target
+        .chunks_mut(rows * stride)
+        .map(|b| Mutex::new(Some(b)))
+        .collect();
+    let next = AtomicUsize::new(0);
+    let work = || {
+        loop {
+            let b = next.fetch_add(1, Ordering::Relaxed);
+            let Some(slot) = bands.get(b) else { return };
+            let Some(buf) = slot.lock().unwrap_or_else(|e| e.into_inner()).take() else {
+                continue;
+            };
+            let lo = b * rows;
+            let hi = lo + buf.len() / stride;
+            let buf = init_band(buf, init);
+            let mut band = Band::new();
+            run_band(
+                k,
+                dl,
+                &prep,
+                buf,
+                width,
+                lo,
+                hi,
+                opts.antialias,
+                paint_background,
+                &mut band,
+            );
+        }
+    };
+    let helpers = n_threads.min(bands.len()).saturating_sub(1);
+    let work = &work;
+    match &pool {
+        Some(p) => p.in_place_scope(|s| {
+            (0..helpers).for_each(|_| s.spawn(move |_| work()));
+            work();
+        }),
+        None => rayon::in_place_scope(|s| {
+            (0..helpers).for_each(|_| s.spawn(move |_| work()));
+            work();
+        }),
     }
     Ok(())
 }
+
+/// `FillPolygons` ops with at least this many items get their item bounds
+/// computed in parallel.
+const PARALLEL_PREP_ITEMS: usize = 4096;
 
 /// A cached rayon pool per explicit thread count (None for 0 or 1, or if
 /// the threads cannot be started: then the global pool is used).
@@ -300,6 +429,7 @@ fn run_band<K: Kernels>(
     lo: usize,
     hi: usize,
     aa: bool,
+    paint_background: bool,
     band: &mut Band,
 ) {
     let (w, lo_i, hi_i) = (width as i64, lo as i64, hi as i64);
@@ -310,7 +440,7 @@ fn run_band<K: Kernels>(
         y_lo: lo_i,
         y_hi: hi_i,
     };
-    if let Some(bg) = dl.header.background {
+    if let Some(bg) = dl.header.background.filter(|_| paint_background) {
         let mut s = geom.sink(k, &mut *buf, &mut base_bbox, bg);
         rect::fill_rect(&mut s, 0.0, 0.0, dl.header.width, dl.header.height, aa);
     }

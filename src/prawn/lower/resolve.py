@@ -177,6 +177,9 @@ def axis_aligned(m: Affine) -> bool:
     return (m.b == 0.0 and m.c == 0.0) or (m.a == 0.0 and m.d == 0.0)
 
 
+_IDENTITY = Affine()  # immutable
+
+
 def document_transform(doc: Document) -> Affine:
     """The viewBox transform: user space to device pixels.
 
@@ -185,7 +188,7 @@ def document_transform(doc: Document) -> Affine:
     """
     vb = doc.view_box
     if vb is None:
-        return Affine()
+        return _IDENTITY
     s = min(doc.width / vb.width, doc.height / vb.height)
     tx = (doc.width - vb.width * s) / 2.0 - vb.x0 * s
     ty = (doc.height - vb.height * s) / 2.0 - vb.y0 * s

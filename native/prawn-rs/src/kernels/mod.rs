@@ -20,7 +20,7 @@ pub mod avx512;
 pub mod scalar;
 
 use crate::dl::{DisplayList, DlError};
-use crate::render::{Options, render};
+use crate::render::{Options, render, render_fresh};
 
 /// A straight-alpha RGBA8 paint, with the values the rounding rule needs.
 #[derive(Debug, Clone, Copy)]
@@ -198,6 +198,32 @@ impl Variant {
                 "the CPU lacks AVX-512 F/BW/VL/DQ, or PRAWN_RS_DISABLE lists avx512".into()
             }),
             Variant::Amx => amx::Amx::status().err().map(|e| e.reason()),
+        }
+    }
+
+    /// `render` into a new image's uninitialized memory (`render::render_fresh`).
+    pub fn render_fresh(
+        self,
+        dl: &DisplayList,
+        target: &mut [std::mem::MaybeUninit<u8>],
+        width: usize,
+        height: usize,
+        opts: Options,
+    ) -> Result<(), DlError> {
+        match self {
+            Variant::Scalar => render_fresh(&Scalar, dl, target, width, height, opts),
+            Variant::Avx512 => match avx512::Avx512::new() {
+                Some(k) => render_fresh(&k, dl, target, width, height, opts),
+                None => Err(DlError(
+                    "kernel \"avx512\" is not supported on this CPU".into(),
+                )),
+            },
+            Variant::Amx => match amx::Amx::new() {
+                Some(k) => render_fresh(&k, dl, target, width, height, opts),
+                None => Err(DlError(
+                    "kernel \"amx\" is not supported on this CPU".into(),
+                )),
+            },
         }
     }
 

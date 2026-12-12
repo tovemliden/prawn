@@ -2,7 +2,8 @@
 
 import math
 
-from prawn.errors import ValidationError
+from prawn._validate import describe
+from prawn.errors import PrawnError, ValidationError
 from prawn.lower import lower
 from prawn.model.nodes import Document
 from prawn.raster import registry
@@ -37,6 +38,18 @@ def render(
     height = math.ceil(document.height)
     check_image_size(width, height, "document")
     display_list = lower(document, supported_ops=be.supported_ops, tolerance=tolerance)
-    image = Image(width, height)
-    be.render(display_list, image, antialias=antialias)
+    render_image = getattr(be, "render_image", None)
+    if render_image is None:
+        image = Image(width, height)
+        be.render(display_list, image, antialias=antialias)
+        return image
+    # The optional fast path (DESIGN.md 7.1): the backend makes the image
+    # itself and renders straight into its memory, with no zeroed image
+    # to allocate and no copies.
+    image = render_image(display_list, width, height, antialias=antialias)
+    if not isinstance(image, Image) or (image.width, image.height) != (width, height):
+        raise PrawnError(
+            f"backend {be.name!r}: render_image returned {describe(image)}, "
+            f"expected a {width} x {height} Image"
+        )
     return image
