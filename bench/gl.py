@@ -1,7 +1,7 @@
 """The ``gl`` backend (prawn-gl, M8): the raster stage against the CPU backends.
 
 Renders the same display list with ``gl`` and, for comparison, ``reference``
-(where it fits the time budget) and ``rust``, ``rust-avx512`` and
+(where it fits the time budget) and ``rust``, ``rust-avx2``, ``rust-avx512`` and
 ``rust-amx`` (those of them that are available, with prawn-rs installed),
 and checks that ``gl`` gives the same bytes as ``reference`` wherever both
 ran. Each backend renders the display list lowered for its own supported
@@ -149,7 +149,7 @@ def main(argv: list[str] | None = None) -> None:
         sys.exit("the gl backend is not available here (see native/prawn-gl/README.md)")
     import prawn_gl
 
-    cpu = ("rust", "rust-avx512", "rust-amx")
+    cpu = ("rust", "rust-avx2", "rust-avx512", "rust-amx")
     names = ["gl", "reference"] + [b for b in cpu if b in pw.backends.available()]
     gl.render(lower(document("circles", 10), supported_ops=gl.supported_ops), pw.Image(8, 8))
     startup = time.perf_counter() - t0

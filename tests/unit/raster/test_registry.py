@@ -82,7 +82,7 @@ def test_reference_is_built_in_and_available(plugins: dict[str, Any]) -> None:
 
 
 def test_priority_order() -> None:
-    assert pw.backends.PRIORITY == ("gl", "rust-avx512", "rust", "reference")
+    assert pw.backends.PRIORITY == ("gl", "rust-avx512", "rust-avx2", "rust", "reference")
 
 
 def test_experimental_rust_amx_is_opt_in_by_name(plugins: dict[str, Any]) -> None:
@@ -127,9 +127,21 @@ def test_auto_order_on_this_kind_of_machine(plugins: dict[str, Any]) -> None:
     plugins["gl"] = FakeGPUBackend("gl", accelerated=False)
     plugins["rust-amx"] = FakeBackend("rust-amx")
     plugins["rust-avx512"] = FakeBackend("rust-avx512")
+    plugins["rust-avx2"] = FakeBackend("rust-avx2")
     plugins["rust"] = FakeBackend("rust")
     assert pw.backends.get("auto").name == "rust-avx512"
-    assert registry._auto_order() == ["rust-avx512", "rust", "gl", "reference"]
+    assert registry._auto_order() == ["rust-avx512", "rust-avx2", "rust", "gl", "reference"]
+
+
+def test_auto_takes_rust_avx2_without_avx512(plugins: dict[str, Any]) -> None:
+    # An x86-64 CPU with AVX2 but not AVX-512: rust-avx2 (byte-identical
+    # to rust, faster) comes before rust and software gl.
+    plugins["gl"] = FakeGPUBackend("gl", accelerated=False)
+    plugins["rust-avx512"] = FakeBackend("rust-avx512", ok=False)
+    plugins["rust-avx2"] = FakeBackend("rust-avx2")
+    plugins["rust"] = FakeBackend("rust")
+    assert pw.backends.get("auto").name == "rust-avx2"
+    assert pw.backends.available() == ["gl", "rust-avx2", "rust", "reference"]
 
 
 def test_auto_order_without_a_hardware_probe(plugins: dict[str, Any]) -> None:

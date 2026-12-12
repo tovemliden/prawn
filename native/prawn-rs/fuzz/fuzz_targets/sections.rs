@@ -7,6 +7,7 @@
 use libfuzzer_sys::fuzz_target;
 use prawn_rs::dl::{DisplayList, Header};
 use prawn_rs::kernels::Scalar;
+use prawn_rs::kernels::avx2::Avx2;
 use prawn_rs::kernels::avx512::Avx512;
 use prawn_rs::render::{Options, render};
 
@@ -99,6 +100,23 @@ fuzz_target!(|data: &[u8]| {
             )
             .unwrap();
             assert_eq!(one, simd, "avx512 == scalar");
+        }
+        if let Some(k) = Avx2::new() {
+            // The AVX2 kernels give the scalar kernels' bytes.
+            let mut simd = vec![0u8; w * h * 4];
+            render(
+                &k,
+                &dl,
+                &mut simd,
+                w,
+                h,
+                Options {
+                    antialias,
+                    threads: 1,
+                },
+            )
+            .unwrap();
+            assert_eq!(one, simd, "avx2 == scalar");
         }
         let premultiplied = |p: &[u8]| p[0].max(p[1]).max(p[2]) <= p[3];
         assert!(one.chunks_exact(4).all(premultiplied));

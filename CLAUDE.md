@@ -34,9 +34,11 @@ uv run pytest native/prawn-rs/tests                             # its own tests;
 Re-run the install after changing Rust code, and after a plain `uv sync`
 (it removes packages it did not install; `uv sync --inexact` keeps them).
 The same install registers `rust-avx512` (AVX-512 kernels, available on
-CPUs with AVX-512 F/BW/VL/DQ; tests in `native/prawn-rs/tests/simd*.rs` and
-`test_avx512_backend.py`; `PRAWN_RS_DISABLE=avx512` turns it off;
-`uv run python bench/simd.py` compares it with `rust`), and the
+CPUs with AVX-512 F/BW/VL/DQ) and `rust-avx2` (the same kernels on 4 lanes,
+AVX2 without FMA, for CPUs without AVX-512); both byte-identical to `rust`,
+tests in `native/prawn-rs/tests/simd*.rs` (one module per variant) and
+`test_simd_backends.py`; `PRAWN_RS_DISABLE=avx512` / `avx2` turns them off;
+`uv run python bench/simd.py` compares them with `rust`; and the
 experimental `rust-amx` (Intel AMX tiles; never picked by `auto`, only by
 name; tests in `native/prawn-rs/tests/amx*.rs` and `test_amx_backend.py`;
 `PRAWN_RS_DISABLE=amx` turns it off; `uv run python bench/amx.py` compares
@@ -48,8 +50,8 @@ libgl1-mesa-dri`; details in `native/prawn-gl/README.md`): `uv pip install
 native/prawn-gl/tests`; `prawn_gl.probe()` says why it is unavailable;
 `uv run python bench/gl.py` benchmarks it against every available backend.
 
-`backend="auto"` order (DESIGN.md 7.1): `gl` on a GPU, `rust-avx512`, `rust`,
-`gl` on a software renderer (llvmpipe), `reference`. CI for the native
+`backend="auto"` order (DESIGN.md 7.1): `gl` on a GPU, `rust-avx512`,
+`rust-avx2`, `rust`, `gl` on a software renderer (llvmpipe), `reference`. CI for the native
 backends is `.github/workflows/native.yml` (separate from the core jobs).
 The macOS CI job builds `prawn-rs` for arm64; before pushing Rust changes,
 check that target compiles cleanly too:

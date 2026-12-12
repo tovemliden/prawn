@@ -2,8 +2,8 @@
 
 Rust rasterizer backends for [prawn](../../README.md), as a separate
 distribution (Rust crate + PyO3 bindings, built with maturin; Python import
-name `prawn_rs`). Installing it registers the `rust`, `rust-avx512` and
-`rust-amx` backends through the `prawn.backends` entry-point group, so
+name `prawn_rs`). Installing it registers the `rust`, `rust-avx512`,
+`rust-avx2` and `rust-amx` backends through the `prawn.backends` entry-point group, so
 `prawn.render(doc)` uses the best available one automatically
 (`backend="auto"`; `rust-amx` is experimental and only used by name), and
 `prawn.backends.available()` lists them. The core
@@ -13,7 +13,7 @@ name `prawn_rs`). Installing it registers the `rust`, `rust-avx512` and
 import prawn as pw
 from prawn_rs import RustAvx512Backend, RustBackend
 
-img = pw.render(doc)  # "auto": rust-avx512 on AVX-512 CPUs, else rust (gl on a GPU first)
+img = pw.render(doc)  # "auto": rust-avx512, else rust-avx2, else rust (gl on a GPU first)
 img = pw.render(doc, backend=RustBackend(threads=1))  # on the calling thread only
 img = pw.render(doc, backend=RustAvx512Backend())
 ```
@@ -64,7 +64,8 @@ lanes.
 
 * **Available** on x86-64 CPUs with AVX-512 F, BW, VL and DQ (Skylake-SP
   and later, Zen 4 and later). Elsewhere `RustAvx512Backend().available()`
-  is False and `auto` picks `rust`; the crate compiles on any target.
+  is False and `auto` picks `rust-avx2` (or `rust`); the crate compiles
+  on any target.
   `PRAWN_RS_DISABLE=avx512` (a comma-separated list of kernel names)
   disables it on a CPU that has the features, for testing. The variable
   is read once, when `prawn_rs` is imported (renders run without the GIL
@@ -87,10 +88,12 @@ lanes.
 * **Tests:** `tests/simd.rs` compares every kernel with the scalar one bit
   for bit (randomized and adversarial inputs: snapping thresholds, NaN,
   signed zeros, pixel-grid-aligned circles, sparse layers) and whole renders
-  byte for byte; `tests/simd_disabled.rs` the disabled path; both fuzz
-  targets compare the two variants; `tests/test_avx512_backend.py`
-  registration, identity with `rust` on random documents and on all
-  conformance scenes, and the disabled path from Python.
+  byte for byte (one test module per SIMD variant, `avx512::` and
+  `avx2::`); `tests/simd_disabled.rs` and `tests/simd_avx2_only.rs` the
+  disabled paths; both fuzz targets compare the variants with the scalar
+  one; `tests/test_simd_backends.py` registration, identity with `rust` on
+  random documents and on all conformance scenes, and the disabled paths
+  from Python.
 
 **Speedups** over `rust` (`uv run python bench/simd.py`, raster stage,
 1024² canvas, 4-core Sapphire Rapids, default threads; single-threaded in
@@ -123,6 +126,52 @@ that copying the target in and out used to cost is gone; at 10² items
 writing the 4 MB image (~0.1–0.15 ms) is now the largest single cost. Large spans (big rects, layers,
 polygon rows, disc interiors) are where the vector blending pays: up to
 3×.
+
+## `rust-avx2`
+
+The `rust-avx512` kernels ported to AVX2 (`src/kernels/avx2.rs`), for
+x86-64 CPUs without AVX-512 (most consumer CPUs before Zen 4), which would
+otherwise run the scalar `rust`. **Same bytes as `rust`**, by the same
+rule: 4 float64 lanes (`__m256d`), each performing the scalar kernel's
+operations in the same order. FMA is not enabled (it would round
+`a * b + c` once instead of twice), and nothing is reassociated or
+approximated.
+
+* **Available** on x86-64 CPUs with AVX2 (Haswell and later, Zen and
+  later). `auto` prefers `rust-avx512` where both are available.
+  `PRAWN_RS_DISABLE=avx2` disables it (read at import, like `avx512`).
+* **Kernels:** the same set. Without mask registers, selections are
+  compares and `vblendvpd`, and tails go through 4-element arrays. The
+  blending kernels hold one pixel per vector (four channels), so a pixel's
+  alpha is computed with the scalar operations; scattered pixels are
+  blended per cell (AVX2 has gather but no scatter); a 4-column block of the
+  row prefix sum without nonzero deltas is one vector add, other blocks
+  run the scalar loop; edge areas, ring coverage and `atan2` are direct
+  4-lane ports.
+* **Tests:** every test in `tests/simd.rs` runs for both variants
+  (`avx512::...`, `avx2::...`); `tests/simd_avx2_only.rs` checks that
+  disabling `avx512` keeps `avx2`; the fuzz targets and
+  `tests/test_simd_backends.py` cover it like `rust-avx512`. GitHub's
+  runners have AVX2, so CI runs them.
+
+**Speedups** over `rust` (`bench/simd.py`, same machine and settings as
+above, which has AVX-512 too; single-threaded, default threads in
+parentheses; not measured on a CPU without AVX-512):
+
+| scene | 10³ | 10⁴ | 10⁵ | `rust-avx512`, 10⁴ |
+|---|---|---|---|---|
+| `circles` | 1.03× (1.29×) | 1.10× (1.00×) | 1.05× (1.10×) | 1.36× (1.01×) |
+| `rects` | 1.02× (1.08×) | 1.09× (0.96×) | 1.16× (0.98×) | 1.14× (1.10×) |
+| `lines` | 1.06× (1.02×) | 1.11× (0.91×) | 1.12× (1.05×) | 1.07× (0.96×) |
+| `texts` | 1.00× (0.98×) | 1.00× (1.02×) | | 0.93× (0.94×) |
+| `big_circles` | 1.23× (1.22×) | 1.27× (1.42×) | 1.18× (0.99×) | 1.70× (1.75×) |
+| `big_rects` | 2.09× (2.01×) | 2.36× (2.47×) | 2.37× (2.50×) | 2.79× (3.00×) |
+| `polygons` (10² / 10³) | 1.34× (1.47×) | 1.38× (1.41×) | | 1.46× (1.45×) |
+| `layers` (10² / 10³) | 1.37× (1.30×) | 1.40× (1.52×) | | 1.53× (1.76×) |
+
+(The last column is `rust-avx512` in the same runs, at 10⁴, or 10³ for
+`polygons` and `layers`.) Default-thread timings on this 4-core VM vary by
+±20% between runs, so the small differences there are noise.
 
 ## `rust-amx` (experimental, opt-in by name)
 
@@ -191,11 +240,11 @@ formulation pays off without AMX (an associative scan, 3 shifted adds per
 |---|---|
 | `src/dl.rs` | display list parsing and validation (owned copies) |
 | `src/render.rs` | band-parallel renderer, generic over the kernels |
-| `src/kernels/` | `Kernels` trait (blending, coverage rows and scattered cells, layer composite, row prefix sum, edge areas, ring coverage) and its variants: `scalar.rs` holds the defaults, `avx512.rs` the AVX-512 kernels, `amx.rs` the experimental AMX row sum |
+| `src/kernels/` | `Kernels` trait (blending, coverage rows and scattered cells, layer composite, row prefix sum, edge areas, ring coverage) and its variants: `scalar.rs` holds the defaults, `avx512.rs` the AVX-512 kernels, `avx2.rs` the AVX2 ones, `amx.rs` the experimental AMX row sum |
 | `src/scanline.rs`, `circle.rs`, `rect.rs`, `stroke.rs` | rasterizers (ports of the reference) and the line/polyline stroker |
 | `src/surface.rs` | span sinks: where rasterizers send coverage |
 | `src/python.rs` | the `prawn_rs._native` extension module (feature `python`) |
-| `python/prawn_rs/` | `RustBackend`, `RustAvx512Backend`, `RustAmxBackend` (the `Backend` protocol) |
+| `python/prawn_rs/` | `RustBackend`, `RustAvx512Backend`, `RustAvx2Backend`, `RustAmxBackend` (the `Backend` protocol) |
 | `tests/*.rs` | Rust integration tests: hostile lists, mutation fuzzing, raster invariants, memory, SIMD vs scalar |
 | `tests/*.py` | Python tests specific to these backends, and differential tests against the reference |
 | `examples/render_dl.rs` | times a serialized display list with each kernel variant (profiling aid) |
@@ -253,8 +302,8 @@ Long randomized runs (not part of the default test run):
 # hypothesis: raw display lists (extreme coordinates, crossings, layers,
 # odd canvas sizes) against the reference, byte for byte
 PRAWN_RS_DIFF_EXAMPLES=30000 uv run pytest native/prawn-rs/tests/test_differential.py
-# hypothesis: random documents, rust-avx512 against rust, byte for byte
-PRAWN_RS_AVX512_EXAMPLES=5000 uv run pytest native/prawn-rs/tests/test_avx512_backend.py
+# hypothesis: random documents, rust-avx512 and rust-avx2 against rust, byte for byte
+PRAWN_RS_SIMD_EXAMPLES=5000 uv run pytest native/prawn-rs/tests/test_simd_backends.py
 # coverage-guided fuzzing (nightly Rust and `cargo install cargo-fuzz`);
 # targets: display_list (serialized bytes), sections (the in-memory form)
 cd native/prawn-rs/fuzz
@@ -264,15 +313,15 @@ cargo +nightly fuzz run -O sections -- -max_total_time=300
 
 Both fuzz targets parse and validate arbitrary input and render whatever
 validates, with and without antialiasing, on one thread and on several,
-and with the AVX-512 kernels where the CPU has them, and fail on any panic,
-on output that depends on the band split, or on AVX-512 output that
-differs from the scalar output.
+and with the AVX-512 and AVX2 kernels where the CPU has them, and fail on
+any panic, on output that depends on the band split, or on SIMD output
+that differs from the scalar output.
 
 The conformance suite (`tests/conformance`) and the raster properties
 (`tests/properties`) parametrize over `prawn.backends.available()`, so they
-run against `rust`, `rust-avx512` and `rust-amx` automatically once they
+run against `rust`, `rust-avx512`, `rust-avx2` and `rust-amx` automatically once they
 are installed (and available). Benchmarks: `uv run python bench/run.py --stages raster`
 measures every installed backend and prints the speedups over the
-reference; `uv run python bench/simd.py` compares `rust` and `rust-avx512`
-head to head (and checks that they give the same bytes), `uv run python
+reference; `uv run python bench/simd.py` compares `rust`, `rust-avx2` and
+`rust-avx512` head to head (and checks that they give the same bytes), `uv run python
 bench/amx.py` `rust-avx512` and `rust-amx`.

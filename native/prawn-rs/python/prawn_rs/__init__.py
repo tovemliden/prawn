@@ -1,7 +1,7 @@
 """prawn-rs: Rust rasterizer backends for prawn (DESIGN.md 7.2).
 
-Installing this distribution registers the ``rust``, ``rust-avx512`` and
-``rust-amx`` backends through the ``prawn.backends`` entry-point group, so
+Installing this distribution registers the ``rust``, ``rust-avx512``,
+``rust-avx2`` and ``rust-amx`` backends through the ``prawn.backends`` entry-point group, so
 ``prawn.render(doc)`` picks the best available one automatically
 (``backend="auto"``; ``rust-amx`` is experimental and opt-in by name only)
 and ``prawn.backends.available()`` lists them. They
@@ -10,7 +10,9 @@ rounding, so mostly the same bytes), in parallel, with the GIL released.
 ``rust-avx512`` gives the same bytes as ``rust`` with AVX-512 kernels; it
 is available only on CPUs with AVX-512 F, BW, VL and DQ (and not when the
 ``PRAWN_RS_DISABLE`` environment variable lists ``avx512`` when ``prawn_rs``
-is imported; it is read only then).
+is imported; it is read only then). ``rust-avx2`` is the same with AVX2
+kernels, for x86-64 CPUs without AVX-512 (``PRAWN_RS_DISABLE`` name
+``avx2``).
 """
 
 from prawn.errors import ValidationError
@@ -18,7 +20,7 @@ from prawn.lower import DisplayList
 from prawn.raster.image import Image, check_image_size
 from prawn_rs import _native
 
-__all__ = ["RustAmxBackend", "RustAvx512Backend", "RustBackend"]
+__all__ = ["RustAmxBackend", "RustAvx2Backend", "RustAvx512Backend", "RustBackend"]
 
 _NATIVE_OPS = frozenset({"FillPolygons", "Circles", "Rects", "Lines", "Polylines"})
 _FALLBACK_OPS = frozenset({"FillPolygons"})
@@ -152,6 +154,23 @@ class RustAvx512Backend(RustBackend):
 
     name = "rust-avx512"
     _kernel = "avx512"
+
+    __slots__ = ()
+
+
+class RustAvx2Backend(RustBackend):
+    """The ``rust-avx2`` backend: ``rust`` with AVX2 kernels.
+
+    ``RustAvx512Backend``'s kernels on 4 float64 lanes instead of 8, for
+    x86-64 CPUs without AVX-512; the same bytes as ``RustBackend`` (no
+    fused multiply-adds: every lane performs the scalar kernel's float64
+    operations in the same order). ``backend="auto"`` prefers
+    ``rust-avx512`` where both are available. ``available()`` is False on
+    CPUs without AVX2, and when ``PRAWN_RS_DISABLE`` lists ``avx2``.
+    """
+
+    name = "rust-avx2"
+    _kernel = "avx2"
 
     __slots__ = ()
 
