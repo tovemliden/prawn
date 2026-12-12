@@ -726,7 +726,9 @@ A backend may also define an optional fast path, not part of the protocol
 (third-party backends need not have it):
 
 ```python
-def render_image(self, dl: DisplayList, width: int, height: int, *, antialias: bool = True) -> Image: ...
+def render_image(
+    self, dl: DisplayList, width: int, height: int, *, antialias: bool = True
+) -> Image: ...
 ```
 
 It returns a **new** `width` × `height` image holding `dl` rendered onto
