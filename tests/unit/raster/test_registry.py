@@ -82,7 +82,14 @@ def test_reference_is_built_in_and_available(plugins: dict[str, Any]) -> None:
 
 
 def test_priority_order() -> None:
-    assert pw.backends.PRIORITY == ("gl", "rust-avx512", "rust-avx2", "rust", "reference")
+    assert pw.backends.PRIORITY == (
+        "gl",
+        "rust-avx512",
+        "rust-avx2",
+        "rust-neon",
+        "rust",
+        "reference",
+    )
 
 
 def test_experimental_rust_amx_is_opt_in_by_name(plugins: dict[str, Any]) -> None:
@@ -142,6 +149,18 @@ def test_auto_takes_rust_avx2_without_avx512(plugins: dict[str, Any]) -> None:
     plugins["rust"] = FakeBackend("rust")
     assert pw.backends.get("auto").name == "rust-avx2"
     assert pw.backends.available() == ["gl", "rust-avx2", "rust", "reference"]
+
+
+def test_auto_order_on_an_arm_machine(plugins: dict[str, Any]) -> None:
+    # aarch64 (Apple Silicon, ARM servers): rust-avx512 is unavailable and
+    # rust-neon, byte-identical to rust, comes before it (DESIGN.md 7.1).
+    plugins["gl"] = FakeGPUBackend("gl", accelerated=False)
+    plugins["rust-avx512"] = FakeBackend("rust-avx512", ok=False)
+    plugins["rust-neon"] = FakeBackend("rust-neon")
+    plugins["rust"] = FakeBackend("rust")
+    assert pw.backends.get("auto").name == "rust-neon"
+    assert registry._auto_order() == ["rust-neon", "rust", "gl", "reference"]
+    assert pw.backends.available() == ["gl", "rust-neon", "rust", "reference"]
 
 
 def test_auto_order_without_a_hardware_probe(plugins: dict[str, Any]) -> None:

@@ -79,7 +79,7 @@ suite and the properties with `LIBGL_ALWAYS_SOFTWARE=1`, on 3.14 and
 `GLBackend().hardware_accelerated()` is False when `GL_RENDERER` names a
 CPU rasterizer (llvmpipe, softpipe, swrast, lavapipe, Windows WARP) or the
 backend is unavailable. The registry (DESIGN.md 7.1) then tries `gl` only
-after `rust-avx512` and `rust`, just before the reference, since on
+after `rust-avx512`, `rust-neon` and `rust`, just before the reference, since on
 llvmpipe `gl` is 1.7–20× slower than `rust` (below) but still faster than
 the reference. On a GPU `gl` comes first; that has not been measured yet.
 

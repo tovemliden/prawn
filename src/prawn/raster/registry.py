@@ -28,7 +28,7 @@ __all__ = ["ENTRY_POINT_GROUP", "ENV_VAR", "PRIORITY", "available", "clear_cache
 
 ENTRY_POINT_GROUP = "prawn.backends"
 ENV_VAR = "PRAWN_BACKEND"
-PRIORITY: tuple[str, ...] = ("gl", "rust-avx512", "rust-avx2", "rust", "reference")
+PRIORITY: tuple[str, ...] = ("gl", "rust-avx512", "rust-avx2", "rust-neon", "rust", "reference")
 """The order in which ``backend="auto"`` tries backends, fastest first (measured).
 
 A backend that reports ``hardware_accelerated() == False`` moves to just

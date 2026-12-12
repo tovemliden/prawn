@@ -1,6 +1,8 @@
-"""rust vs rust-avx2 vs rust-avx512: the raster stage, measured head to head (M7).
+"""rust vs its SIMD variants: the raster stage, measured head to head (M7).
 
-The backends render the same display lists (they give the same bytes;
+The SIMD variants are ``rust-avx512`` and ``rust-avx2`` on x86-64 and
+``rust-neon`` on aarch64 (every one this CPU has, or ``--simd NAME``). The
+backends render the same display lists (they give the same bytes;
 this checks it too). Runs alternate between the backends, so drift in the
 machine's load hits all alike; the best of ``--repeat`` runs is reported,
 with the median in the results file. A SIMD backend this CPU lacks is left
@@ -21,6 +23,7 @@ Stdlib only. Run (with prawn-rs installed, see native/prawn-rs/README.md):
     uv run python bench/simd.py                  # everything, default threads
     uv run python bench/simd.py --threads 1      # single-threaded
     uv run python bench/simd.py --scenes circles,big_circles --sizes 1000,100000
+    uv run python bench/simd.py --simd rust-neon # rust and one given variant
 """
 
 import argparse
@@ -47,7 +50,7 @@ STANDARD = ("circles", "rects", "lines", "texts")
 LARGE = ("big_circles", "big_rects", "polygons", "layers")
 SIZES = {"texts": (1_000, 10_000), "polygons": (100, 1_000), "layers": (100, 1_000)}
 DEFAULT_SIZES = (1_000, 10_000, 100_000)
-BACKENDS = ("rust", "rust-avx2", "rust-avx512")
+BACKENDS = ("rust", "rust-avx2", "rust-avx512", "rust-neon")
 
 
 def _col(rng: random.Random, n: int, lo: float, hi: float) -> array.array[float]:
@@ -181,8 +184,11 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--threads", type=int, default=None, help="default: one per core")
     parser.add_argument("--repeat", type=int, default=9)
     parser.add_argument("--name", default="simd", help="results file name (default: simd)")
+    parser.add_argument("--simd", choices=BACKENDS[1:], default=None, help="default: all available")
     args = parser.parse_args(argv)
     names = available()
+    if args.simd:
+        names = [n for n in names if n in ("rust", args.simd)]
     if "rust" not in names:
         return
     rows = []

@@ -9,6 +9,7 @@ use prawn_rs::dl::{DisplayList, Header};
 use prawn_rs::kernels::Scalar;
 use prawn_rs::kernels::avx2::Avx2;
 use prawn_rs::kernels::avx512::Avx512;
+use prawn_rs::kernels::neon::Neon;
 use prawn_rs::render::{Options, render};
 
 const NWORDS: [u32; 8] = [0, 3, 2, 10, 11, 13, 13, 14];
@@ -117,6 +118,23 @@ fuzz_target!(|data: &[u8]| {
             )
             .unwrap();
             assert_eq!(one, simd, "avx2 == scalar");
+        }
+        if let Some(k) = Neon::new() {
+            // The NEON kernels give the scalar kernels' bytes.
+            let mut simd = vec![0u8; w * h * 4];
+            render(
+                &k,
+                &dl,
+                &mut simd,
+                w,
+                h,
+                Options {
+                    antialias,
+                    threads: 1,
+                },
+            )
+            .unwrap();
+            assert_eq!(one, simd, "neon == scalar");
         }
         let premultiplied = |p: &[u8]| p[0].max(p[1]).max(p[2]) <= p[3];
         assert!(one.chunks_exact(4).all(premultiplied));

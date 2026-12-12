@@ -21,6 +21,7 @@ classifiers = [
 rust = "prawn_rs:RustBackend"
 rust-avx512 = "prawn_rs:RustAvx512Backend"
 rust-avx2 = "prawn_rs:RustAvx2Backend"
+rust-neon = "prawn_rs:RustNeonBackend"
 rust-amx = "prawn_rs:RustAmxBackend"
 
 [build-system]

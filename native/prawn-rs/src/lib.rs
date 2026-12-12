@@ -2,9 +2,9 @@
 //!
 //! * [`dl`]: the display list, parsed and fully validated (DISPLAYLIST.md 5);
 //! * [`render`]: the band-parallel renderer, generic over [`kernels::Kernels`];
-//! * [`kernels`]: the per-pixel kernels and their variants (`scalar`,
-//!   `avx512` for the `rust-avx512` backend and `avx2` for `rust-avx2`;
-//!   same bytes);
+//! * [`kernels`]: the per-pixel kernels and their variants (`scalar`;
+//!   `avx512` for the `rust-avx512` backend, `avx2` for `rust-avx2` and
+//!   `neon` for `rust-neon`, same bytes; the experimental `amx`);
 //! * [`scanline`], [`circle`], [`rect`], [`stroke`]: the rasterizers, ports
 //!   of the reference backend's (exact coverage, same float operations);
 //! * [`atan2`]: prawn's own arctangent (circle coverage), the reference's

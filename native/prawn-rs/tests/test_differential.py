@@ -26,7 +26,7 @@ from prawn.backends.reference import ReferenceBackend
 from prawn.lower.displaylist import Builder, DisplayList, FillBatch, PaintColumn
 
 pytest.importorskip("prawn_rs")
-from prawn_rs import RustBackend
+from prawn_rs import RustBackend, RustNeonBackend
 
 F32_MAX = 3.4028234663852886e38
 
@@ -158,16 +158,28 @@ def canvas(data: st.DataObject, dl: DisplayList) -> pw.Image:
     return img
 
 
+# rust-neon (aarch64 only) must give rust's bytes, so the reference's too.
+# (rust-avx512 and rust-avx2 are compared with rust in test_simd_backends.py.)
+@pytest.mark.parametrize(
+    "backend",
+    [
+        RustBackend,
+        pytest.param(
+            RustNeonBackend,
+            marks=pytest.mark.skipif(not RustNeonBackend().available(), reason="not aarch64"),
+        ),
+    ],
+)
 @settings(deadline=None, max_examples=EXAMPLES, suppress_health_check=[HealthCheck.too_slow])
 @given(st.data(), st.booleans(), st.sampled_from([1, 3]))
 def test_raw_display_lists_render_byte_identically(
-    data: st.DataObject, antialias: bool, threads: int
+    backend: type[RustBackend], data: st.DataObject, antialias: bool, threads: int
 ) -> None:
     dl = data.draw(display_lists(native_strokes=False))
     ref = canvas(data, dl)
     out = ref.copy()
     ReferenceBackend().render(dl, ref, antialias=antialias)
-    RustBackend(threads=threads).render(dl, out, antialias=antialias)
+    backend(threads=threads).render(dl, out, antialias=antialias)
     assert out == ref
 
 
