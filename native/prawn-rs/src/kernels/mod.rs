@@ -4,7 +4,8 @@
 //! rasterizer and the compositor reach pixels only through it. The default
 //! methods are the scalar kernels (`scalar`), the exact port of the
 //! reference backend's rounding rule (DESIGN.md 6). A SIMD variant
-//! (`avx512` for `rust-avx512`, `amx` for the experimental `rust-amx`) is a
+//! (`avx512` for `rust-avx512`, `avx2` for `rust-avx2`, `amx` for the
+//! experimental `rust-amx`) is a
 //! type that overrides the methods it accelerates, plus a line in
 //! [`Variant`]; the
 //! scalar code stays untouched, and the rasterizers reach the per-pixel
@@ -16,6 +17,7 @@
 //! (see `amx`; `tests/amx.rs` compares it with the scalar fixed-point sum).
 
 pub mod amx;
+pub mod avx2;
 pub mod avx512;
 pub mod scalar;
 
@@ -136,6 +138,8 @@ impl Kernels for Scalar {}
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Variant {
     Scalar,
+    /// AVX2 kernels (no FMA), `avx2::Avx2`; x86-64 only.
+    Avx2,
     /// AVX-512 (F, BW, VL, DQ) kernels, `avx512::Avx512`; x86-64 only.
     Avx512,
     /// Experimental: AVX-512 plus an AMX row prefix sum, `amx::Amx`;
@@ -144,7 +148,7 @@ pub enum Variant {
 }
 
 /// Environment variable naming kernel variants to treat as unsupported
-/// (comma-separated names, e.g. `avx512`): forces the fallback paths on a
+/// (comma-separated names, e.g. `avx512,avx2`): forces the fallback paths on a
 /// CPU that has the features, for testing.
 pub const DISABLE_ENV: &str = "PRAWN_RS_DISABLE";
 
@@ -160,11 +164,19 @@ pub fn disabled_in(list: &str, name: &str) -> bool {
 }
 
 impl Variant {
-    pub const ALL: &'static [Variant] = &[Variant::Scalar, Variant::Avx512, Variant::Amx];
+    /// Worst to best (then the experimental ones): `kernels()` in Python
+    /// lists the supported ones in reverse.
+    pub const ALL: &'static [Variant] = &[
+        Variant::Scalar,
+        Variant::Avx2,
+        Variant::Avx512,
+        Variant::Amx,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
             Variant::Scalar => "scalar",
+            Variant::Avx2 => "avx2",
             Variant::Avx512 => "avx512",
             Variant::Amx => "amx",
         }
@@ -185,6 +197,7 @@ impl Variant {
     pub fn supported(self) -> bool {
         match self {
             Variant::Scalar => true,
+            Variant::Avx2 => avx2::Avx2::new().is_some(),
             Variant::Avx512 => avx512::Avx512::new().is_some(),
             Variant::Amx => amx::Amx::new().is_some(),
         }
@@ -194,6 +207,9 @@ impl Variant {
     pub fn unavailable_reason(self) -> Option<String> {
         match self {
             Variant::Scalar => None,
+            Variant::Avx2 => avx2::Avx2::new()
+                .is_none()
+                .then(|| "the CPU lacks AVX2, or PRAWN_RS_DISABLE lists avx2".into()),
             Variant::Avx512 => avx512::Avx512::new().is_none().then(|| {
                 "the CPU lacks AVX-512 F/BW/VL/DQ, or PRAWN_RS_DISABLE lists avx512".into()
             }),
@@ -212,6 +228,12 @@ impl Variant {
     ) -> Result<(), DlError> {
         match self {
             Variant::Scalar => render_fresh(&Scalar, dl, target, width, height, opts),
+            Variant::Avx2 => match avx2::Avx2::new() {
+                Some(k) => render_fresh(&k, dl, target, width, height, opts),
+                None => Err(DlError(
+                    "kernel \"avx2\" is not supported on this CPU".into(),
+                )),
+            },
             Variant::Avx512 => match avx512::Avx512::new() {
                 Some(k) => render_fresh(&k, dl, target, width, height, opts),
                 None => Err(DlError(
@@ -238,6 +260,12 @@ impl Variant {
     ) -> Result<(), DlError> {
         match self {
             Variant::Scalar => render(&Scalar, dl, target, width, height, opts),
+            Variant::Avx2 => match avx2::Avx2::new() {
+                Some(k) => render(&k, dl, target, width, height, opts),
+                None => Err(DlError(
+                    "kernel \"avx2\" is not supported on this CPU".into(),
+                )),
+            },
             Variant::Avx512 => match avx512::Avx512::new() {
                 Some(k) => render(&k, dl, target, width, height, opts),
                 None => Err(DlError(

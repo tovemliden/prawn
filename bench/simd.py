@@ -1,9 +1,10 @@
-"""rust vs rust-avx512: the raster stage, measured head to head (M7).
+"""rust vs rust-avx2 vs rust-avx512: the raster stage, measured head to head (M7).
 
-Both backends render the same display lists (they give the same bytes;
+The backends render the same display lists (they give the same bytes;
 this checks it too). Runs alternate between the backends, so drift in the
-machine's load hits both alike; the best of ``--repeat`` runs is reported,
-with the median in the results file.
+machine's load hits all alike; the best of ``--repeat`` runs is reported,
+with the median in the results file. A SIMD backend this CPU lacks is left
+out (``rust`` is required); speedups are relative to ``rust``.
 
 Scenes: the four of ``bench/run.py`` (``circles``, ``rects``, ``lines``,
 ``texts``: small primitives on a 1024 x 1024 canvas), and four with large
@@ -46,7 +47,7 @@ STANDARD = ("circles", "rects", "lines", "texts")
 LARGE = ("big_circles", "big_rects", "polygons", "layers")
 SIZES = {"texts": (1_000, 10_000), "polygons": (100, 1_000), "layers": (100, 1_000)}
 DEFAULT_SIZES = (1_000, 10_000, 100_000)
-BACKENDS = ("rust", "rust-avx512")
+BACKENDS = ("rust", "rust-avx2", "rust-avx512")
 
 
 def _col(rng: random.Random, n: int, lo: float, hi: float) -> array.array[float]:
@@ -126,16 +127,30 @@ def document(scene: str, n: int) -> pw.Document:
     return build_large(scene, n)
 
 
-def measure(scene: str, n: int, threads: int | None, repeat: int) -> dict[str, object] | None:
-    backends = {}
+def available() -> list[str]:
+    """The backends of ``BACKENDS`` this machine has (``rust`` first)."""
+    names = []
     for name in BACKENDS:
-        be = pw.backends.get(name)
-        if not be.available():
+        try:
+            ok = pw.backends.get(name).available()
+        except pw.BackendUnavailableError:
+            ok = False
+        if ok:
+            names.append(name)
+        else:
             print(f"{name} is not available on this machine", file=sys.stderr)
-            return None
+    return names
+
+
+def measure(
+    scene: str, n: int, threads: int | None, repeat: int, names: list[str]
+) -> dict[str, object]:
+    backends = {}
+    for name in names:
+        be = pw.backends.get(name)
         backends[name] = type(be)(threads=threads)  # ty: ignore[unknown-argument]
     dl = lower(document(scene, n), supported_ops=backends["rust"].supported_ops)
-    times: dict[str, list[float]] = {name: [] for name in BACKENDS}
+    times: dict[str, list[float]] = {name: [] for name in names}
     images: dict[str, pw.Image] = {}
     for _ in range(repeat):
         for name, be in backends.items():
@@ -144,8 +159,9 @@ def measure(scene: str, n: int, threads: int | None, repeat: int) -> dict[str, o
             be.render(dl, img)
             times[name].append(time.perf_counter() - t0)
             images[name] = img
-    if images["rust"] != images["rust-avx512"]:
-        raise AssertionError(f"{scene} n={n}: rust and rust-avx512 differ")
+    for name in names:
+        if images[name] != images["rust"]:
+            raise AssertionError(f"{scene} n={n}: rust and {name} differ")
     best = {name: min(t) for name, t in times.items()}
     return {
         **{name: round(v * 1e3, 3) for name, v in best.items()},  # best, ms
@@ -154,7 +170,7 @@ def measure(scene: str, n: int, threads: int | None, repeat: int) -> dict[str, o
         "threads": threads or "default",
         "best_ms": {k: round(v * 1e3, 3) for k, v in best.items()},
         "median_ms": {k: round(statistics.median(v) * 1e3, 3) for k, v in times.items()},
-        "speedup": round(best["rust"] / best["rust-avx512"], 2),
+        "speedup": {k: round(best["rust"] / v, 2) for k, v in best.items() if k != "rust"},
     }
 
 
@@ -166,19 +182,21 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--repeat", type=int, default=9)
     parser.add_argument("--name", default="simd", help="results file name (default: simd)")
     args = parser.parse_args(argv)
+    names = available()
+    if "rust" not in names:
+        return
     rows = []
-    print(f"{'scene':<12} {'n':>8} {'rust ms':>10} {'avx512 ms':>10} {'speedup':>8}")
+    simd = [name.removeprefix("rust-") for name in names[1:]]
+    head = "".join(f" {s + ' ms':>10} {'speedup':>8}" for s in simd)
+    print(f"{'scene':<12} {'n':>8} {'rust ms':>10}{head}")
     for scene in args.scenes:
         for n in args.sizes or SIZES.get(scene, DEFAULT_SIZES):
-            row = measure(scene, n, args.threads, args.repeat)
-            if row is None:
-                return
+            row = measure(scene, n, args.threads, args.repeat, names)
             rows.append(row)
-            best = {k: v for k, v in row.items() if k in BACKENDS}
-            print(
-                f"{scene:<12} {n:>8} {best['rust']:>10.2f} {best['rust-avx512']:>10.2f} "
-                f"{row['speedup']:>7.2f}x"
-            )
+            best: dict[str, float] = row["best_ms"]  # ty: ignore[invalid-assignment]
+            speedup: dict[str, float] = row["speedup"]  # ty: ignore[invalid-assignment]
+            cols = "".join(f" {best[k]:>10.2f} {speedup[k]:>7.2f}x" for k in names[1:])
+            print(f"{scene:<12} {n:>8} {best['rust']:>10.2f}{cols}")
     out = {
         "name": args.name,
         "created": datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds"),

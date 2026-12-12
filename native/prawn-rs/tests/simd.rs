@@ -1,21 +1,61 @@
-//! The AVX-512 kernels against the scalar kernels: every kernel on
+//! The SIMD kernel variants against the scalar kernels: every kernel on
 //! randomized and adversarial inputs, and whole renders, must give the same
-//! bits (coverage) and the same bytes (pixels). On a CPU without AVX-512 the
-//! tests have nothing to compare and pass vacuously (they say so).
+//! bits (coverage) and the same bytes (pixels). Each test runs once per
+//! variant (`avx512::...`, `avx2::...`); on a CPU without a variant's
+//! features its tests have nothing to compare and pass vacuously (they say
+//! so).
 
 mod common;
 
 use common::{Dl, Rng};
 use prawn_rs::circle::INNER_PARTIAL;
 use prawn_rs::dl::DisplayList;
+use prawn_rs::kernels::avx2::Avx2;
 use prawn_rs::kernels::avx512::Avx512;
 use prawn_rs::kernels::{Kernels, Paint, Scalar, Variant};
 use prawn_rs::render::{Options, render};
 
-fn simd() -> Option<Avx512> {
-    let k = Avx512::new();
+/// A SIMD kernel variant under test.
+trait Simd: Kernels + Sized {
+    const VARIANT: Variant;
+    const FEATURES: &str;
+    fn new() -> Option<Self>;
+    /// The variant's vector `atan2` on 8 pairs.
+    fn atan2_8(&self, y: [f64; 8], x: [f64; 8]) -> [f64; 8];
+}
+
+impl Simd for Avx512 {
+    const VARIANT: Variant = Variant::Avx512;
+    const FEATURES: &str = "AVX-512 (F, BW, VL, DQ)";
+    fn new() -> Option<Self> {
+        Avx512::new()
+    }
+    fn atan2_8(&self, y: [f64; 8], x: [f64; 8]) -> [f64; 8] {
+        Avx512::atan2_8(self, y, x)
+    }
+}
+
+impl Simd for Avx2 {
+    const VARIANT: Variant = Variant::Avx2;
+    const FEATURES: &str = "AVX2";
+    fn new() -> Option<Self> {
+        Avx2::new()
+    }
+    fn atan2_8(&self, y: [f64; 8], x: [f64; 8]) -> [f64; 8] {
+        let split = |v: [f64; 8]| -> ([f64; 4], [f64; 4]) {
+            let (a, b) = v.split_at(4);
+            (a.try_into().unwrap(), b.try_into().unwrap())
+        };
+        let ((y0, y1), (x0, x1)) = (split(y), split(x));
+        let (a, b) = (self.atan2_4(y0, x0), self.atan2_4(y1, x1));
+        std::array::from_fn(|l| if l < 4 { a[l] } else { b[l - 4] })
+    }
+}
+
+fn simd<K: Simd>() -> Option<K> {
+    let k = K::new();
     if k.is_none() {
-        eprintln!("AVX-512 (F, BW, VL, DQ) not available: nothing to compare");
+        eprintln!("{} not available: nothing to compare", K::FEATURES);
     }
     k
 }
@@ -100,9 +140,8 @@ fn same_bits(a: &[f64], b: &[f64]) -> bool {
             .all(|(x, y)| x.to_bits() == y.to_bits() || (x.is_nan() && y.is_nan()))
 }
 
-#[test]
-fn blend_span_matches_scalar() {
-    let Some(k) = simd() else { return };
+fn blend_span_matches_scalar<K: Simd>() {
+    let Some(k) = simd::<K>() else { return };
     let mut g = Gen::new(1);
     for case in 0..20_000 {
         let n = g.len();
@@ -124,9 +163,8 @@ fn blend_span_matches_scalar() {
     }
 }
 
-#[test]
-fn blend_coverage_matches_scalar() {
-    let Some(k) = simd() else { return };
+fn blend_coverage_matches_scalar<K: Simd>() {
+    let Some(k) = simd::<K>() else { return };
     let mut g = Gen::new(2);
     for case in 0..20_000 {
         let n = g.len();
@@ -148,9 +186,8 @@ fn blend_coverage_matches_scalar() {
     }
 }
 
-#[test]
-fn composite_span_matches_scalar() {
-    let Some(k) = simd() else { return };
+fn composite_span_matches_scalar<K: Simd>() {
+    let Some(k) = simd::<K>() else { return };
     let mut g = Gen::new(3);
     for case in 0..20_000 {
         let n = g.len();
@@ -174,9 +211,8 @@ fn composite_span_matches_scalar() {
 
 /// Mostly transparent layer rows (the vector kernel skips runs of alpha 0
 /// a block at a time), with lengths around the block sizes.
-#[test]
-fn composite_span_matches_scalar_on_sparse_layers() {
-    let Some(k) = simd() else { return };
+fn composite_span_matches_scalar_on_sparse_layers<K: Simd>() {
+    let Some(k) = simd::<K>() else { return };
     let mut g = Gen::new(8);
     for case in 0..5_000 {
         let n = match g.below(3) {
@@ -205,9 +241,8 @@ fn composite_span_matches_scalar_on_sparse_layers() {
     }
 }
 
-#[test]
-fn prefix_row_matches_scalar_bit_for_bit() {
-    let Some(k) = simd() else { return };
+fn prefix_row_matches_scalar_bit_for_bit<K: Simd>() {
+    let Some(k) = simd::<K>() else { return };
     let mut g = Gen::new(4);
     for case in 0..20_000 {
         let n = g.len();
@@ -244,9 +279,8 @@ fn prefix_row_matches_scalar_bit_for_bit() {
 }
 
 /// Mismatched lengths: the shortest slice wins, as with the scalar zip.
-#[test]
-fn prefix_row_uses_the_shortest_slice() {
-    let Some(k) = simd() else { return };
+fn prefix_row_uses_the_shortest_slice<K: Simd>() {
+    let Some(k) = simd::<K>() else { return };
     let cells = [0.25; 19];
     let deltas = [0.5; 17];
     let (mut a, mut b) = ([9.0; 21], [9.0; 21]);
@@ -255,9 +289,8 @@ fn prefix_row_uses_the_shortest_slice() {
     assert!(same_bits(&a, &b) && ra == rb);
 }
 
-#[test]
-fn edge_cells_match_scalar_bit_for_bit() {
-    let Some(k) = simd() else { return };
+fn edge_cells_match_scalar_bit_for_bit<K: Simd>() {
+    let Some(k) = simd::<K>() else { return };
     let mut g = Gen::new(5);
     for case in 0..20_000 {
         let width = 1 + g.below(3000) as i64;
@@ -341,9 +374,8 @@ fn ring_batch(g: &mut Gen) -> (Vec<i64>, Vec<i64>, Vec<u8>, f64, f64, f64, f64) 
     (xs, ys, flags, cx, cy, r_out, r_in)
 }
 
-#[test]
-fn ring_cells_match_scalar_bit_for_bit() {
-    let Some(k) = simd() else { return };
+fn ring_cells_match_scalar_bit_for_bit<K: Simd>() {
+    let Some(k) = simd::<K>() else { return };
     let mut g = Gen::new(6);
     for case in 0..30_000 {
         let (xs, ys, flags, cx, cy, r_out, r_in) = ring_batch(&mut g);
@@ -362,9 +394,8 @@ fn ring_cells_match_scalar_bit_for_bit() {
 /// Every pixel around a few hundred whole circles, including radii and
 /// centres on the pixel grid (cuts that coincide with pixel edges and with
 /// each other) and rows symmetric about the centre (equal candidates).
-#[test]
-fn ring_cells_match_scalar_on_whole_circles() {
-    let Some(k) = simd() else { return };
+fn ring_cells_match_scalar_on_whole_circles<K: Simd>() {
+    let Some(k) = simd::<K>() else { return };
     let mut g = Gen::new(7);
     let mut cases: Vec<(f64, f64, f64, f64)> = vec![
         (10.0, 10.0, 5.0, -1.0),
@@ -512,9 +543,8 @@ fn draw<K: Kernels>(k: &K, d: &Dl, w: usize, h: usize, opts: Options) -> Vec<u8>
     px
 }
 
-#[test]
-fn whole_renders_are_byte_identical() {
-    let Some(k) = simd() else { return };
+fn whole_renders_are_byte_identical<K: Simd>() {
+    let Some(k) = simd::<K>() else { return };
     for seed in 0..40 {
         let (w, h) = (97 + seed as usize * 7, 83 + seed as usize * 3);
         let d = big_scene(seed, w as f64, h as f64);
@@ -529,17 +559,17 @@ fn whole_renders_are_byte_identical() {
     }
 }
 
-#[test]
-fn the_variant_is_listed_and_renders() {
+fn the_variant_is_listed_and_renders<K: Simd>() {
     let d = big_scene(99, 64.0, 48.0);
     let dl = DisplayList::from_bytes(&d.bytes()).expect("valid");
     let mut a = vec![0u8; 4 * 64 * 48];
     let mut b = a.clone();
     let opts = Options::default();
     Variant::Scalar.render(&dl, &mut a, 64, 48, opts).unwrap();
-    let r = Variant::Avx512.render(&dl, &mut b, 64, 48, opts);
-    assert_eq!(Variant::from_name("avx512"), Some(Variant::Avx512));
-    if Variant::Avx512.supported() {
+    let r = K::VARIANT.render(&dl, &mut b, 64, 48, opts);
+    assert_eq!(Variant::from_name(K::VARIANT.name()), Some(K::VARIANT));
+    assert_eq!(K::VARIANT.supported(), K::new().is_some());
+    if K::VARIANT.supported() {
         r.unwrap();
         assert_eq!(a, b);
     } else {
@@ -552,9 +582,8 @@ fn the_variant_is_listed_and_renders() {
 /// each other, `s(y)` underflowing to 0 at the rim), tiny radii (down to
 /// subnormal products), rings of zero width, and centres and radii on the
 /// pixel grid, so `|y| == r` and `x0 == -r` hold exactly.
-#[test]
-fn ring_cells_match_scalar_at_extreme_magnitudes() {
-    let Some(k) = simd() else { return };
+fn ring_cells_match_scalar_at_extreme_magnitudes<K: Simd>() {
+    let Some(k) = simd::<K>() else { return };
     let mut g = Gen::new(8);
     for case in 0..6_000 {
         let r_out = match g.below(7) {
@@ -612,9 +641,8 @@ fn ring_cells_match_scalar_at_extreme_magnitudes() {
 
 /// Edges far right on a wide canvas, nearly vertical and nearly horizontal,
 /// with endpoints an ulp apart and on column boundaries.
-#[test]
-fn edge_cells_match_scalar_at_extreme_slopes() {
-    let Some(k) = simd() else { return };
+fn edge_cells_match_scalar_at_extreme_slopes<K: Simd>() {
+    let Some(k) = simd::<K>() else { return };
     let mut g = Gen::new(9);
     for case in 0..20_000 {
         let width: i64 = 1 << (1 + g.below(20));
@@ -656,9 +684,8 @@ fn edge_cells_match_scalar_at_extreme_slopes() {
 /// `blend_cells` (scattered pixels, gather/scatter) against the scalar
 /// version: distinct offsets anywhere in the buffer, including its last
 /// pixel and unaligned byte offsets, batches of every length.
-#[test]
-fn blend_cells_match_scalar() {
-    let Some(k) = simd() else { return };
+fn blend_cells_match_scalar<K: Simd>() {
+    let Some(k) = simd::<K>() else { return };
     let mut g = Gen::new(10);
     for case in 0..20_000 {
         let npx = 1 + g.below(90) as usize;
@@ -696,9 +723,8 @@ fn blend_cells_match_scalar() {
 
 /// An offset whose pixel would end past the buffer panics (as slice
 /// indexing does in the scalar version) before anything is read or written.
-#[test]
-fn blend_cells_reject_offsets_past_the_end() {
-    let Some(k) = simd() else { return };
+fn blend_cells_reject_offsets_past_the_end<K: Simd>() {
+    let Some(k) = simd::<K>() else { return };
     let paint = Paint::new([10, 20, 30, 200]);
     for (len, bad) in [
         (16usize, 13usize),
@@ -726,9 +752,8 @@ fn blend_cells_reject_offsets_past_the_end() {
     }
 }
 
-#[test]
-fn atan2_matches_scalar_bit_for_bit() {
-    let Some(k) = simd() else { return };
+fn atan2_matches_scalar_bit_for_bit<K: Simd>() {
+    let Some(k) = simd::<K>() else { return };
     let special = [
         0.0,
         -0.0,
@@ -789,3 +814,79 @@ fn atan2_matches_scalar_bit_for_bit() {
     }
     assert!(checked > 80_000);
 }
+
+/// One module of `#[test]`s per variant, each calling the generic test.
+macro_rules! suite {
+    ($($m:ident: $k:ty),*) => {
+        $(
+            mod $m {
+                #[test]
+                fn blend_span_matches_scalar() {
+                    super::blend_span_matches_scalar::<$k>()
+                }
+                #[test]
+                fn blend_coverage_matches_scalar() {
+                    super::blend_coverage_matches_scalar::<$k>()
+                }
+                #[test]
+                fn composite_span_matches_scalar() {
+                    super::composite_span_matches_scalar::<$k>()
+                }
+                #[test]
+                fn composite_span_matches_scalar_on_sparse_layers() {
+                    super::composite_span_matches_scalar_on_sparse_layers::<$k>()
+                }
+                #[test]
+                fn prefix_row_matches_scalar_bit_for_bit() {
+                    super::prefix_row_matches_scalar_bit_for_bit::<$k>()
+                }
+                #[test]
+                fn prefix_row_uses_the_shortest_slice() {
+                    super::prefix_row_uses_the_shortest_slice::<$k>()
+                }
+                #[test]
+                fn edge_cells_match_scalar_bit_for_bit() {
+                    super::edge_cells_match_scalar_bit_for_bit::<$k>()
+                }
+                #[test]
+                fn ring_cells_match_scalar_bit_for_bit() {
+                    super::ring_cells_match_scalar_bit_for_bit::<$k>()
+                }
+                #[test]
+                fn ring_cells_match_scalar_on_whole_circles() {
+                    super::ring_cells_match_scalar_on_whole_circles::<$k>()
+                }
+                #[test]
+                fn whole_renders_are_byte_identical() {
+                    super::whole_renders_are_byte_identical::<$k>()
+                }
+                #[test]
+                fn ring_cells_match_scalar_at_extreme_magnitudes() {
+                    super::ring_cells_match_scalar_at_extreme_magnitudes::<$k>()
+                }
+                #[test]
+                fn edge_cells_match_scalar_at_extreme_slopes() {
+                    super::edge_cells_match_scalar_at_extreme_slopes::<$k>()
+                }
+                #[test]
+                fn blend_cells_match_scalar() {
+                    super::blend_cells_match_scalar::<$k>()
+                }
+                #[test]
+                fn blend_cells_reject_offsets_past_the_end() {
+                    super::blend_cells_reject_offsets_past_the_end::<$k>()
+                }
+                #[test]
+                fn atan2_matches_scalar_bit_for_bit() {
+                    super::atan2_matches_scalar_bit_for_bit::<$k>()
+                }
+                #[test]
+                fn the_variant_is_listed_and_renders() {
+                    super::the_variant_is_listed_and_renders::<$k>()
+                }
+            }
+        )*
+    };
+}
+
+suite!(avx512: prawn_rs::kernels::avx512::Avx512, avx2: prawn_rs::kernels::avx2::Avx2);

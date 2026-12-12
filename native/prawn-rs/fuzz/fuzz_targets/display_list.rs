@@ -1,7 +1,7 @@
 //! Serialized display lists (DISPLAYLIST.md): parse and validate arbitrary
 //! bytes, and render whatever validates, with and without antialiasing, on
 //! one thread and on several (the bands must agree), and with the AVX-512
-//! kernels where the CPU has them (the bytes must agree); with the
+//! and AVX2 kernels where the CPU has them (the bytes must agree); with the
 //! experimental AMX kernels too, which must give the same bytes whether
 //! every polygon row or none goes through the tiles. Never a panic.
 #![no_main]
@@ -10,6 +10,7 @@ use libfuzzer_sys::fuzz_target;
 use prawn_rs::dl::DisplayList;
 use prawn_rs::kernels::Scalar;
 use prawn_rs::kernels::amx::{Amx, set_min_cols};
+use prawn_rs::kernels::avx2::Avx2;
 use prawn_rs::kernels::avx512::Avx512;
 use prawn_rs::render::{Options, render};
 
@@ -45,6 +46,23 @@ fuzz_target!(|data: &[u8]| {
             )
             .unwrap();
             assert_eq!(one, simd, "avx512 == scalar");
+        }
+        if let Some(k) = Avx2::new() {
+            // The AVX2 kernels give the scalar kernels' bytes.
+            let mut simd = vec![7u8; w * h * 4];
+            render(
+                &k,
+                &dl,
+                &mut simd,
+                w,
+                h,
+                Options {
+                    antialias,
+                    threads: 1,
+                },
+            )
+            .unwrap();
+            assert_eq!(one, simd, "avx2 == scalar");
         }
         if let Some(k) = Amx::new() {
             // Fixed-point sums: tiles and the vector scan give the same

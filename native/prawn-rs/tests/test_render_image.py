@@ -17,9 +17,11 @@ from prawn.font import FontError
 from prawn.lower import ALL_OPS, DisplayList, DisplayListError, lower
 
 pytest.importorskip("prawn_rs")
-from prawn_rs import RustAmxBackend, RustAvx512Backend, RustBackend
+from prawn_rs import RustAmxBackend, RustAvx2Backend, RustAvx512Backend, RustBackend
 
-CLASSES = [c for c in (RustBackend, RustAvx512Backend, RustAmxBackend) if c().available()]
+CLASSES = [
+    c for c in (RustBackend, RustAvx512Backend, RustAvx2Backend, RustAmxBackend) if c().available()
+]
 
 
 def old_path(be: RustBackend, dl: DisplayList, w: int, h: int, antialias: bool) -> pw.Image:

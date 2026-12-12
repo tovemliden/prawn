@@ -6,8 +6,8 @@
 //! cannot run in SIMD lanes, so prawn defines its own (fdlibm's algorithm)
 //! with only `+ - * /` and comparisons: IEEE 754 rounds each correctly and
 //! Rust never fuses `a * b + c`, so the result is the reference's everywhere.
-//! The AVX-512 kernels evaluate the same steps on 8 lanes
-//! (`kernels::avx512::imp::atan2`).
+//! The AVX-512 and AVX2 kernels evaluate the same steps on 8 and 4 lanes
+//! (`kernels::avx512::imp::atan2`, `kernels::avx2::imp::atan2`).
 
 // The constants are written with fdlibm's (and the reference's) digits; each
 // parses to the same double as its shortest form, so the extra digits only

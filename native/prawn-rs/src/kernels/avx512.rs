@@ -11,9 +11,9 @@
 //! `vsqrtpd` are correctly rounded like their scalar forms, no `a * b + c`
 //! is fused (Rust does not contract the intrinsics), and selections
 //! (`if a > b { a } else { b }`) map to compares and blends with the same
-//! NaN behaviour. The one operation without an exact vector form, `atan2`
-//! (circle coverage), is evaluated per lane by the same libm call as the
-//! scalar code. `tests/simd.rs` checks every kernel bit for bit on
+//! NaN behaviour. `atan2` (circle coverage) is prawn's own (`crate::atan2`,
+//! only `+ - * /` and comparisons), evaluated with every lane running its
+//! scalar branch's operations (`imp::atan2`). `tests/simd.rs` checks every kernel bit for bit on
 //! randomized and adversarial inputs, and whole renders byte for byte.
 //!
 //! Kernels:
