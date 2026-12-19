@@ -48,7 +48,7 @@ from prawn_gl._renderer import Renderer, is_software_renderer
 
 __all__ = ["GLBackend", "probe"]
 
-_NATIVE_OPS = frozenset({"FillPolygons", "Circles", "Rects"})
+_NATIVE_OPS = frozenset({"FillPolygons", "Circles", "Rects", "Glyphs"})
 _FALLBACK_OPS = frozenset({"FillPolygons"})
 _DISABLE_ENV = "PRAWN_GL_DISABLE"
 

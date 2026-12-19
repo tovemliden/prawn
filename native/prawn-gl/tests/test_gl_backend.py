@@ -35,7 +35,7 @@ from prawn_gl import GLBackend, _renderer  # noqa: E402
 if not GLBackend().available():
     pytest.skip(f"the gl backend is not available ({prawn_gl.probe()})", allow_module_level=True)
 
-NATIVE = frozenset({"FillPolygons", "Circles", "Rects"})
+NATIVE = frozenset({"FillPolygons", "Circles", "Rects", "Glyphs"})
 
 
 def scene(size: int = 96, n: int = 40, seed: int = 1) -> pw.Document:
@@ -528,7 +528,7 @@ from prawn_gl import GLBackend, probe
 c = pw.Canvas(24, 24, background=pw.Color(255, 255, 255))
 c.circle(12, 12, 8, fill=pw.Color(200, 0, 0, 128))
 c.polygon([(1, 1), (22, 4), (4, 22)], fill="blue")
-NATIVE = frozenset({"FillPolygons", "Circles", "Rects"})
+NATIVE = frozenset({"FillPolygons", "Circles", "Rects", "Glyphs"})
 dl = lower(c.document, supported_ops=NATIVE)
 expected = pw.render(c.document, backend="reference")
 img = pw.Image(24, 24)
