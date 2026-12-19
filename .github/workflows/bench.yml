@@ -1,0 +1,100 @@
+# Performance-regression check (DESIGN.md 9.4): every push to main is timed
+# against its parent on the same runner, interleaved (bench/regress.py), so the
+# 20-40 % run-to-run swings of shared runners cancel out. A flagged regression
+# fails this job (red), but nothing requires it, so it blocks nothing.
+name: Benchmarks
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      base:
+        description: "Base ref or SHA to compare against (default: the parent commit)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+env:
+  UV_PYTHON_PREFERENCE: only-managed
+  CARGO_TERM_COLOR: always
+  CARGO_TARGET_DIR: ${{ github.workspace }}/cargo-target  # shared by both builds, cached
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  regress:
+    name: Paired A/B timing vs the parent commit
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: head
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check out the base commit
+        env:
+          INPUT_BASE: ${{ inputs.base }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          base="$INPUT_BASE"
+          if [ -z "$base" ] && [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ]; then
+            base="$BEFORE"
+          fi
+          if [ -z "$base" ]; then
+            base="$(git -C head rev-parse HEAD^)"
+          fi
+          git -C head fetch --no-tags --depth=1 origin "$base" || true
+          sha="$(git -C head rev-parse --verify "$base^{commit}" 2>/dev/null || git -C head rev-parse --verify FETCH_HEAD)"
+          git -C head worktree add --detach "$GITHUB_WORKSPACE/base" "$sha"
+          echo "BASE_SHA=$sha" >> "$GITHUB_ENV"
+          echo "base: $sha, head: $(git -C head rev-parse HEAD)"
+      - uses: astral-sh/setup-uv@v7
+      - name: Install Rust (the runner's rustup, versions from rust-toolchain.toml)
+        run: |
+          (cd head/native/prawn-rs && rustup toolchain install)
+          if [ -d base/native/prawn-rs ]; then (cd base/native/prawn-rs && rustup toolchain install); fi
+          uv python install 3.14
+          echo "PYO3_PYTHON=$(uv python find 3.14)" >> "$GITHUB_ENV"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            cargo-target
+          key: bench-cargo-${{ runner.os }}-${{ hashFiles('head/native/prawn-rs/Cargo.lock', 'head/native/prawn-rs/rust-toolchain.toml') }}
+          restore-keys: bench-cargo-${{ runner.os }}-
+      # Each version goes into its own venv, prawn and prawn-rs installed
+      # together, so prawn-rs takes that version's prawn.
+      - name: Build and install the base
+        run: |
+          uv venv --python 3.14 venv-base
+          targets="./base"
+          if [ -d base/native/prawn-rs ]; then targets="$targets ./base/native/prawn-rs"; fi
+          uv pip install --python venv-base/bin/python $targets
+      - name: Build and install the head
+        run: |
+          uv venv --python 3.14 venv-head
+          uv pip install --python venv-head/bin/python ./head ./head/native/prawn-rs
+      - name: Show the backends
+        run: |
+          for v in base head; do
+            venv-$v/bin/python -c "import prawn as pw; print('$v', pw.backends.available(), '-> auto:', pw.backends.get('auto').name)"
+          done
+      - name: Paired A/B timing (bench/regress.py)
+        run: |
+          venv-head/bin/python head/bench/regress.py \
+            --base-python venv-base/bin/python --head-python venv-head/bin/python \
+            --base-label "$BASE_SHA" --head-label "$GITHUB_SHA" \
+            --json regress.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: regress-results
+          path: regress.json
+          if-no-files-found: ignore
