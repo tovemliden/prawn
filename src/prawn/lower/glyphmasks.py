@@ -45,12 +45,13 @@ import math
 from collections.abc import Callable, Sequence
 from functools import partial
 from operator import add, itemgetter, mul
-from typing import Any, Final, NamedTuple
+from typing import Any, Final, NamedTuple, cast
 
 from prawn.font import Font
 from prawn.font._font import Run
 from prawn.lower.displaylist import GLYPH_SLACK, MAX_GLYPH_MASK, Builder, GlyphTable
 from prawn.lower.flatten import flatten_path
+from prawn.lower.memo import TEXT
 
 __all__ = [
     "MASK_POSITION_LIMIT",
@@ -71,6 +72,12 @@ _MAX_GLYPHS: Final = 4096  # glyphs per label that may use masks
 _MAX_MASKS: Final = 1 << 16  # mask glyphs cached per lower() call
 _MAX_MASK_VALUES: Final = 1 << 22  # coordinates they hold
 _MAX_LAYOUTS: Final = 1 << 16  # mask layouts cached per lower() call
+# estimated bytes of shared (``memo.TEXT``) entries: a mask glyph and per
+# float32 value of its outline; a layout and per glyph of it
+_GLYPH_COST: Final = 600
+_VALUE_COST: Final = 40
+_LAYOUT_COST: Final = 500
+_GLYPH_VALUES_COST: Final = 100
 _INF: Final = math.inf
 
 
@@ -98,7 +105,7 @@ class MaskLayout(NamedTuple):
     ids: tuple[int, ...]  # serials of every glyph (an empty one for blanks), in order
     gx: tuple[float, ...]  # 16 * (glyph origin offset) + 16 * xlo, device
     gy: tuple[float, ...]
-    reach: float  # every mask lies within this of the pen origin (device, per axis)
+    reach: float  # its masks lie within this of the pen origin (device, per axis)
 
     def masks(self, face: Face) -> tuple[MaskGlyph, ...]:
         """The layout's glyphs."""
@@ -203,6 +210,7 @@ class Face:
         "gap",
         "glyphs",
         "ids",
+        "key",
         "layouts",
         "m",
         "rad",
@@ -212,7 +220,8 @@ class Face:
         "y16",
     )
 
-    def __init__(self, font: Font, s: float, m: Linear, tol: float) -> None:
+    def __init__(self, font: Font, s: float, m: Linear, tol: float, key: tuple) -> None:
+        self.key = key  # in the shared cache (``memo.TEXT``)
         self.font = font
         self.s = s
         self.m = m
@@ -226,7 +235,7 @@ class Face:
         # glyphs this far apart (font units) are apart in device space after snapping
         scale = abs(s) * _sigma_min(m)
         self.gap = _GAP / scale if scale > 0.0 else _INF
-        self.rad = 0.0  # every cached mask lies within this of its glyph origin
+        self.rad: dict[int, float] = {}  # the glyph's mask lies within this of its origin
         self.big: set[int] = set()  # glyphs whose masks would be too large
         self.layouts: dict[str, MaskLayout] = {}
 
@@ -235,13 +244,19 @@ class MaskCache:
     """Mask glyphs and layouts of one ``lower()`` call (no locking needed).
 
     ``table`` lists every mask glyph made, by serial: the outline table of
-    the call's ``Glyphs`` ops.
+    the call's ``Glyphs`` ops. Serials are given in the order of first use
+    in the call. What does not depend on them (a glyph's geometry; a
+    layout's offsets, reach and overlap test) also goes to the shared
+    ``memo.TEXT``, keyed by the face's exact floats (``float.hex``, so 0.0
+    and -0.0 differ), and is taken from there by later calls, which run
+    the same steps otherwise; so a call's display list does not depend on
+    what earlier calls cached.
     """
 
     __slots__ = ("faces", "table", "values")
 
     def __init__(self) -> None:
-        self.faces: dict[tuple[Font, float, Linear, float], Face] = {}
+        self.faces: dict[tuple[object, ...], Face] = {}
         self.table: list[MaskGlyph] = [EMPTY]
         self.values = 0
 
@@ -261,19 +276,25 @@ class MaskCache:
 
     def face(self, font: Font, s: float, m: Linear, tol: float) -> Face:
         """The mask glyphs and layouts of one font, scale, linear transform and tolerance."""
-        key = (font, s, m, tol)
+        key = (font, *(float(v).hex() for v in (s, *m, tol)))
         face = self.faces.get(key)
         if face is None:
-            face = self.faces[key] = Face(font, s, m, tol)
+            face = self.faces[key] = Face(font, s, m, tol, key)
         return face
 
     def _add(self, face: Face, g: int) -> MaskGlyph | None:
         """Make glyph ``g`` of ``face``; cache it unless over budget (then return it)."""
-        mg = _mask_glyph(face.font._outline(g), face.s, face.m, face.tol, len(self.table))
-        if mg is _BIG:
+        key = ("mask glyph", face.key, g)
+        shape = cast(MaskGlyph | None, TEXT.get(key))
+        if shape is None:
+            shape = _mask_glyph(face.font._outline(g), face.s, face.m, face.tol, 0)
+            TEXT.put(key, shape, _GLYPH_COST + _VALUE_COST * len(shape.xy))
+        if shape is _BIG:
             face.big.add(g)
             return None
+        mg = shape
         if mg is not EMPTY:
+            mg = shape._replace(serial=len(self.table))
             self.table.append(mg)
             self.values += len(mg.xy)
         if len(face.glyphs) >= _MAX_MASKS or self.values > _MAX_MASK_VALUES:
@@ -283,7 +304,7 @@ class MaskCache:
         face.x16[g] = mg.x16
         face.y16[g] = mg.y16
         face.b0[g], face.b1[g] = mg.box[0], mg.box[1]
-        face.rad = max(face.rad, abs(mg.x16) / 16 + mg.w, abs(mg.y16) / 16 + mg.h)
+        face.rad[g] = max(abs(mg.x16) / 16 + mg.w, abs(mg.y16) / 16 + mg.h)
         return None
 
     def layout(self, face: Face, content: str, run: Run) -> MaskLayout:
@@ -296,9 +317,16 @@ class MaskCache:
         if not glyphs or len(glyphs) > _MAX_GLYPHS or (big and not big.isdisjoint(glyphs)):
             lay = _REFUSED
         else:
+            key = ("mask layout", face.key, content)
+            shared = TEXT.get(key)
+            get: Callable[[Any], Any] = (
+                shared.get if isinstance(shared, MaskLayout) else _getter(glyphs)
+            )
+            ids: tuple[int, ...] | None = None
+            lay = _REFUSED
             try:
-                lay = _layout(face, run)
-            except KeyError:  # glyphs not made yet
+                ids = get(face.ids)
+            except KeyError:  # glyphs not made yet in this call
                 uncached = {}
                 for g in dict.fromkeys(glyphs):
                     if g not in face.glyphs:
@@ -310,16 +338,25 @@ class MaskCache:
                 elif uncached:
                     lay = _slow(face, run, uncached)
                 else:
-                    lay = _layout(face, run)
+                    ids = get(face.ids)
+            if ids is not None:
+                if not isinstance(shared, MaskLayout):
+                    shared = _layout(face, run, get)
+                    TEXT.put(key, shared, _LAYOUT_COST + _GLYPH_VALUES_COST * len(glyphs))
+                lay = shared._replace(ids=ids)
         if len(face.layouts) < _MAX_LAYOUTS:
             face.layouts[content] = lay
         return lay
 
 
-def _layout(face: Face, run: Run) -> MaskLayout:
-    """A layout whose glyphs are all in the face's cache (else KeyError)."""
+def _getter(glyphs: tuple[int, ...]) -> Callable[[Any], Any]:
+    """The values of ``glyphs`` in a per-glyph dict, as a tuple."""
+    return itemgetter(*glyphs) if len(glyphs) > 1 else _single(glyphs[0])
+
+
+def _layout(face: Face, run: Run, get: Callable[[Any], Any]) -> MaskLayout:
+    """A layout whose glyphs are all in the face's cache, without serials (``ids``)."""
     glyphs = run.glyphs
-    get: Callable[[Any], Any] = itemgetter(*glyphs) if len(glyphs) > 1 else _single(glyphs[0])
     x16s: tuple[int, ...] = get(face.x16)
     a, b, c, d = face.m
     s = face.s
@@ -340,11 +377,11 @@ def _layout(face: Face, run: Run) -> MaskLayout:
         gx = tuple([16.0 * x + v for x, v in zip(ox, x16s, strict=True)])
         gy = tuple([16.0 * y + v for y, v in zip(oy, get(face.y16), strict=True)])
         reach = max(max(map(abs, ox)), max(map(abs, oy)))
-    reach += face.rad
+    reach += max(get(face.rad))
     ok = math.isfinite(reach)
     if ok and len(glyphs) > 1 and not _chained(offsets, get(face.b0), get(face.b1), face.gap):
         ok = _disjoint(_boxes(get(face.glyphs), offsets, rises), face.gap)
-    return MaskLayout(ok, get, None, get(face.ids), gx, gy, reach)
+    return MaskLayout(ok, get, None, (), gx, gy, reach)
 
 
 def _single(g: int) -> Callable[[Any], Any]:

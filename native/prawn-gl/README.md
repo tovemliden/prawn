@@ -86,11 +86,9 @@ the reference. On a GPU `gl` comes first; that has not been measured yet.
 ## How it renders
 
 The output is **byte-identical to the reference backend** for the same
-display list: on all 62 conformance scenes in fallback mode (antialiased
-and not) and on random display lists; with native ops too, except on text,
-where this backend gets the `Glyphs` fallback (below) and differs from the
-reference's native glyph masks by at most 1/255 in a few pixels. No `[gl]`
-tolerance overrides are needed. The
+display list: on all 62 conformance scenes with native ops and in
+fallback mode (antialiased and not), and on random display lists
+(`Glyphs` ones included). No `[gl]` tolerance overrides are needed. The
 shaders are ports of the reference's Python code, in double precision,
 doing the same float operations in the same order.
 
@@ -135,17 +133,24 @@ doing the same float operations in the same order.
   `prawn.lower.DisplayListError`. The target buffer is pinned for the
   duration of the call.
 
-Native ops are `FillPolygons`, `Circles` and `Rects`; `Lines` and
-`Polylines` use the lowering's polygon fallback (as in the reference).
-`Glyphs` (text as glyph masks, DISPLAYLIST.md 4) is not native either: the
-lowering gives this backend the same glyphs as `FillPolygons` (the op's
-specified fallback). The reference and `prawn-rs` draw `Glyphs` natively,
-summing per-glyph masks; the fallback fills each label's glyphs as one
-polygon with float32 vertices, so on text this backend can differ from them
-by 1/255 in a few pixels (at most 33 bytes per conformance scene), exactly
-as their own forced fallback does. Native masks here would need the polygon
-compute shader on a per-mask canvas with the same float operations; that is
-left for later.
+Native ops are `FillPolygons`, `Circles`, `Rects` and `Glyphs`; `Lines`
+and `Polylines` use the lowering's polygon fallback (as in the reference).
+
+* **Glyphs** (text as glyph masks, DISPLAYLIST.md 4): a mask is the
+  polygon compute passes run on the mask's own canvas (`u_mask`: the
+  item's width is the mask width, its vertices are moved by the subpixel
+  offset in double precision, rows [0, h)), and a pack pass stores each
+  row's coverage, snapped as the reference's spans are, in a mask buffer
+  of doubles. Masks are kept for the render (by outline table, outline,
+  subpixel offset and rule; at most 64 MiB, `_renderer.GLYPH_MASK_BYTES`,
+  or one mask, past which the cache starts over). Labels are summed in
+  batches (at most 32 MiB of double accumulators and 2^20 glyphs): one
+  dispatch per glyph rank adds the k-th glyph of every label of the batch,
+  so each pixel's sum is in glyph order and no two invocations touch one
+  accumulator; one instanced draw then blends each label's `min(sum, 1)`
+  once. A label whose accumulators exceed the budget is split into row
+  bands, and one whose masks or glyphs do, into glyph segments summed in
+  order, so GPU memory stays bounded for any list.
 
 ## Thread safety
 

@@ -13,6 +13,10 @@ in the same order of operations: circles and rects analytically per
 fragment (instanced quads), polygons by a compute-shader port of the
 reference's exact-area scanline (one invocation per item and pixel row),
 followed by a cover pass that blends the coverage of each item row.
+Glyph masks (DISPLAYLIST.md 4, "Glyphs") run the same polygon passes on
+per-mask canvases, are packed into a mask buffer, summed per label in
+glyph order (one dispatch per glyph rank, so no two invocations of a
+dispatch add to the same pixel) and blended once per label.
 
 Double literals carry the ``LF`` suffix: a plain ``1e-9`` would be a
 float32 constant.
@@ -23,6 +27,10 @@ __all__ = [
     "CIRCLE_VS",
     "COVER_FS",
     "COVER_VS",
+    "GLYPH_ACC_CS",
+    "GLYPH_COVER_FS",
+    "GLYPH_COVER_VS",
+    "GLYPH_PACK_CS",
     "LAYER_FS",
     "LAYER_VS",
     "POLY_CS",
@@ -552,6 +560,26 @@ uniform uint u_nc;       // contours in the chunk
 uniform uint u_ni;       // items in the chunk
 uniform int u_rlo;       // rows [u_rlo, u_rhi) are rendered
 uniform int u_rhi;
+uniform int u_mask;      // 1: glyph masks (info.y = rule | sub << 1 | width << 9)
+
+// The item's canvas: the whole width, or (glyph masks) the mask's own width,
+// with the vertices moved by the subpixel offset (DISPLAYLIST.md 4, "Glyphs").
+int g_width;
+double g_fx;
+double g_fy;
+
+void set_item(uint item) {
+    if (u_mask != 0) {
+        uint y = info[item].y;
+        g_width = int(y >> 9u);
+        g_fx = double((y >> 1u) & 15u) / 16.0LF;
+        g_fy = double((y >> 5u) & 15u) / 16.0LF;
+    } else {
+        g_width = u_width;
+        g_fx = 0.0LF;
+        g_fy = 0.0LF;
+    }
+}
 
 uint gid() { return gl_GlobalInvocationID.x + gl_GlobalInvocationID.y * u_stride; }
 
@@ -579,12 +607,19 @@ int edge_pieces(uint va, out Piece P[3], out uint item) {
         if (istart[mid] <= ca) lo = mid; else hi = mid;
     }
     item = lo;
+    set_item(item);
     if ((info[item].x >> 24) == 0u) return 0;
     uint pv = va == st ? st + n - 1u : va - 1u;
-    double xa = double(xy[2u * (pv - u_v0)]);
-    double ya = double(xy[2u * (pv - u_v0) + 1u]);
-    double xb = double(xy[2u * (va - u_v0)]);
-    double yb = double(xy[2u * (va - u_v0) + 1u]);
+    precise double xa = double(xy[2u * (pv - u_v0)]);
+    precise double ya = double(xy[2u * (pv - u_v0) + 1u]);
+    precise double xb = double(xy[2u * (va - u_v0)]);
+    precise double yb = double(xy[2u * (va - u_v0) + 1u]);
+    if (u_mask != 0) {
+        xa += g_fx;
+        ya += g_fy;
+        xb += g_fx;
+        yb += g_fy;
+    }
     if (ya == yb) return 0;
     double dir = 1.0LF;
     if (ya > yb) {
@@ -597,7 +632,7 @@ int edge_pieces(uint va, out Piece P[3], out uint item) {
     if (yb <= ylo || ya >= yhi) return 0;
     precise double dx = xb - xa;
     precise double dy = yb - ya;
-    double width = double(u_width);
+    double width = double(g_width);
     double cut[4];
     int nc = 0;
     cut[nc++] = ya;
@@ -643,7 +678,7 @@ int edge_pieces(uint va, out Piece P[3], out uint item) {
 // x of a piece at height y, clamped to [0, width] (the reference's _x)
 double xat(dvec4 a, dvec4 b, double y) {
     precise double x = a.z + b.x * ((y - a.w) / b.y);
-    return clamp(x, 0.0LF, double(u_width));
+    return clamp(x, 0.0LF, double(g_width));
 }
 
 #if PASS == 0
@@ -713,9 +748,10 @@ void main() {
         if (rbase[mid] <= s) lo = mid; else hi = mid;
     }
     uint item = lo;
+    set_item(item);
     int row = yrange[2u * item] + int(s - rbase[item]);
     int x0 = max(0, xrange[2u * s]);
-    int x1 = min(u_width, xrange[2u * s + 1u] + 2);
+    int x1 = min(g_width, xrange[2u * s + 1u] + 2);
     int w = cnt[s] == 0u ? 0 : max(0, x1 - x0);
     desc[s] = ivec4(x0, row, w, int(item));
     coff[s] = uint(w);
@@ -740,14 +776,14 @@ void add_delta(int c, double v) {
 void edge_area(double xa, double xb, double h) {
     if (xa > xb) { double t = xa; xa = xb; xb = t; }
     int c0 = int(xa);
-    if (c0 >= u_width) return;
+    if (c0 >= g_width) return;
     int c1 = max(c0, int(ceil(xb)) - 1);
     if (c0 == c1) {
         precise double v = h * (double(c0 + 1) - (xa + xb) * 0.5LF);
         add_cell(c0, v);
     } else {
         precise double dydx = h / (xb - xa);
-        int cend = min(c1, u_width - 1);
+        int cend = min(c1, g_width - 1);
         for (int c = c0; c <= cend; c++) {
             double dc = double(c);
             double p = xa > dc ? xa : dc;
@@ -757,7 +793,7 @@ void edge_area(double xa, double xb, double h) {
             add_cell(c, v);
         }
     }
-    if (c1 + 1 < u_width) add_delta(c1 + 1, h);
+    if (c1 + 1 < g_width) add_delta(c1 + 1, h);
 }
 
 bool inside_(int w) { return g_evenodd ? (w & 1) == 1 : w != 0; }
@@ -1088,7 +1124,8 @@ void main() {
     int j = dsc.y;
     uint item = uint(dsc.w);
     g_cb = 2u * coff[s];
-    g_evenodd = info[item].y == 1u;
+    set_item(item);
+    g_evenodd = (info[item].y & 1u) == 1u;
     uint e0 = eoff[s];
     uint n = eoff[s + 1u] - e0;
     if (n == 0u || g_w <= 0) return;
@@ -1117,7 +1154,7 @@ void main() {
                 start = p.x;
             } else if (was && !now) {
                 int p0 = max(0, int(ceil(start - 0.5LF)));
-                int p1 = min(u_width, int(ceil(p.x - 0.5LF)));
+                int p1 = min(g_width, int(ceil(p.x - 0.5LF)));
                 for (int c = p0; c < p1; c++) {
                     int k = c - g_x0;
                     if (k >= 0 && k < g_w) acc[g_cb + uint(k)] = 1.0LF;
@@ -1197,6 +1234,124 @@ void main() {
     if (k < 0 || k >= d.z) discard;
     double cov = acc[2u * coff[v_slot] + uint(k)];
     paint(unpack_rgba(info[d.w].x), cov);
+}
+"""
+)
+
+# --- glyph masks: pack, sum per label, cover ---
+
+_CS_INDEX = """
+layout(local_size_x = 64) in;
+uniform uint u_n;        // invocations
+uniform uint u_stride;   // invocations per row of the dispatch grid
+
+uint gid() { return gl_GlobalInvocationID.x + gl_GlobalInvocationID.y * u_stride; }
+"""
+
+# After the polygon passes on mask canvases (u_mask = 1): each slot's row
+# coverage, snapped the reference's way (a span is emitted only above
+# COVERAGE_EPS, snapped to 1 within it), goes to its mask's row. The masks'
+# ranges were zeroed first, so pixels without a slot stay 0.
+GLYPH_PACK_CS = (
+    "#version 430 core\n"
+    + _CS_INDEX
+    + """
+layout(std430, binding = 0) readonly buffer MBase { uint mbase[]; };     // per item: mask start
+layout(std430, binding = 1) buffer Masks { double masks[]; };
+layout(std430, binding = 3) readonly buffer Info { uvec2 info[]; };      // color, rule | sub | w
+layout(std430, binding = 10) readonly buffer COff { uint coff[]; };
+layout(std430, binding = 11) readonly buffer Acc { double acc[]; };
+layout(std430, binding = 14) readonly buffer Desc { ivec4 desc[]; };     // x0, row, w, item
+
+void main() {
+    uint s = gid();
+    if (s >= u_n) return;
+    ivec4 d = desc[s];
+    if (d.z <= 0) return;
+    uint item = uint(d.w);
+    uint w = info[item].y >> 9u;
+    uint base = mbase[item] + uint(d.y) * w + uint(d.x);
+    uint cb = 2u * coff[s];
+    for (int k = 0; k < d.z; k++) {
+        double c = acc[cb + uint(k)];
+        masks[base + uint(k)] = c > 1e-9LF ? (c >= 1.0LF - 1e-9LF ? 1.0LF : c) : 0.0LF;
+    }
+}
+"""
+)
+
+# One glyph rank: every entry is the k-th visible glyph of a different label,
+# clipped to its label's band, so each invocation (one pixel of one entry)
+# owns its accumulator cell. Entry: (mask start, accumulator start, columns,
+# mask width), (accumulator row length, 0, 0, 0); pre: pixel prefix sums.
+GLYPH_ACC_CS = (
+    "#version 430 core\n"
+    + _CS_INDEX
+    + """
+layout(std430, binding = 0) readonly buffer Ent { uvec4 ent[]; };
+layout(std430, binding = 1) readonly buffer Pre { uint pre[]; };
+layout(std430, binding = 2) readonly buffer Masks { double masks[]; };
+layout(std430, binding = 3) buffer LAcc { double lacc[]; };
+uniform uint u_e0;   // the rank's entries [u_e0, u_e1)
+uniform uint u_e1;
+
+void main() {
+    uint g = gid();
+    if (g >= u_n) return;
+    uint p = pre[u_e0] + g;
+    uint lo = u_e0;
+    uint hi = u_e1;
+    while (hi - lo > 1u) {
+        uint mid = (lo + hi) / 2u;
+        if (pre[mid] <= p) lo = mid; else hi = mid;
+    }
+    uvec4 e = ent[2u * lo];
+    uint bw = ent[2u * lo + 1u].x;
+    uint i = p - pre[lo];
+    uint r = i / e.z;
+    uint c = i - r * e.z;
+    uint a = e.y + r * bw + c;
+    precise double v = lacc[a] + masks[e.x + r * e.w + c];
+    lacc[a] = v;
+}
+"""
+)
+
+# One instance per label band: (accumulator start, x0, y0, columns), (y1, color).
+GLYPH_COVER_VS = (
+    _HEADER
+    + _VS_QUAD
+    + """
+layout(std430, binding = 4) readonly buffer Labels { ivec4 labels[]; };
+flat out int v_label;
+
+void main() {
+    int s = gl_InstanceID;
+    ivec4 a = labels[2 * s];
+    ivec4 b = labels[2 * s + 1];
+    v_label = s;
+    gl_Position = a.w > 0 && b.x > a.z
+        ? quad(dvec2(double(a.y), double(a.z)), dvec2(double(a.y + a.w), double(b.x)))
+        : NOWHERE;
+}
+"""
+)
+
+GLYPH_COVER_FS = (
+    _FS_HEADER
+    + _FS_BLEND
+    + """
+layout(std430, binding = 3) readonly buffer LAcc { double lacc[]; };
+layout(std430, binding = 4) readonly buffer Labels { ivec4 labels[]; };
+flat in int v_label;
+
+void main() {
+    ivec4 a = labels[2 * v_label];
+    ivec4 b = labels[2 * v_label + 1];
+    ivec2 q = pixel() - a.yz;
+    if (q.x < 0 || q.x >= a.w || q.y < 0 || pixel().y >= b.x) discard;
+    double cov = lacc[uint(a.x) + uint(q.y) * uint(a.w) + uint(q.x)];
+    paint(unpack_rgba(uint(b.y)), cov < 1.0LF ? cov : 1.0LF);
 }
 """
 )

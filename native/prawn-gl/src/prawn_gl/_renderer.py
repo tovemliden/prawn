@@ -17,6 +17,7 @@ from prawn.lower.displaylist import (
     DisplayList,
     DisplayListError,
     FillPolygons,
+    Glyphs,
     LayerBegin,
     LayerEnd,
     Op,
@@ -38,6 +39,14 @@ MAX_CHUNK_VERTICES: int = 1 << 20  # vertices per polygon chunk (more only for o
 # deep or huge render does not hold its memory for the life of the process):
 KEEP_LAYERS: int = 2  # layer surfaces (besides the base)
 KEEP_BUFFER_BYTES: int = 32 << 20  # storage buffers larger than this are freed
+# Glyphs (DISPLAYLIST.md 4): masks are cached for the render (by table, outline,
+# subpixel offset and rule) in one buffer of at most GLYPH_MASK_BYTES; labels are
+# summed in batches of at most GLYPH_ACC_BYTES of accumulators and
+# GLYPH_ENTRIES glyphs. A label that does not fit is split: its rows into bands,
+# its glyphs into segments (each budget is raised to one mask or one row).
+GLYPH_MASK_BYTES: int = 64 << 20
+GLYPH_ACC_BYTES: int = 32 << 20
+GLYPH_ENTRIES: int = 1 << 20
 _REQUIRED_EXTENSIONS = ("GL_EXT_shader_framebuffer_fetch",)
 
 
@@ -100,6 +109,21 @@ class _Buffer:
                 G.GL_R32UI,
                 0,
                 -(-nbytes // 4) * 4,
+                G.GL_RED_INTEGER,
+                G.GL_UNSIGNED_INT,
+                None,
+            )
+
+    def clear_range(self, offset: int, nbytes: int) -> None:
+        """Zero bytes [offset, offset + nbytes) (multiples of 4) of the reserved buffer."""
+        if nbytes:
+            gl = self.gl
+            gl.glBindBuffer(G.GL_SHADER_STORAGE_BUFFER, self.id)
+            gl.glClearBufferSubData(
+                G.GL_SHADER_STORAGE_BUFFER,
+                G.GL_R32UI,
+                offset,
+                nbytes,
                 G.GL_RED_INTEGER,
                 G.GL_UNSIGNED_INT,
                 None,
@@ -214,6 +238,111 @@ class _Surface:
         self.ready = False
 
 
+class _PolyCtx:
+    """A run of polygon items: vertices, start indices, per-item info, mask starts (or None)."""
+
+    __slots__ = ("cstart", "info", "istart", "mbase", "xy")
+
+    def __init__(
+        self,
+        xy: Any,
+        istart: array.array[int],
+        cstart: array.array[int],
+        info: array.array[int],
+        mbase: array.array[int] | None,
+    ) -> None:
+        self.xy = xy
+        self.istart = istart
+        self.cstart = cstart
+        self.info = info
+        self.mbase = mbase
+
+
+class _Job:
+    """A label (or a band of its rows) of a Glyphs op: visible glyphs [a, b), rows [y0, y1)."""
+
+    __slots__ = ("a", "b", "bw", "bx0", "color", "lbase", "n", "y0", "y1")
+
+    def __init__(self, color: int, a: int, b: int, bx0: int, y0: int, bw: int, y1: int) -> None:
+        self.color = color
+        self.a = a
+        self.b = b
+        self.bx0 = bx0
+        self.y0 = y0
+        self.bw = bw
+        self.y1 = y1
+        self.n = b - a  # glyphs (an upper bound for a band)
+        self.lbase = 0  # first accumulator (in doubles)
+
+
+class _MaskGroup:
+    """Masks to rasterize together: polygon items with their mask starts."""
+
+    __slots__ = ("contour_counts", "info", "item_contours", "mbase", "nv", "tall", "xy")
+
+    def __init__(self) -> None:
+        self.mbase = array.array("I")
+        self.item_contours = array.array("I")
+        self.contour_counts = array.array("I")
+        self.xy = array.array("f")
+        self.info = array.array("I")
+        self.tall = 0
+        self.nv = 0
+
+
+class _GlyphCtx:
+    """A Glyphs op in one tile: its visible glyphs and the budgets."""
+
+    __slots__ = (
+        "_starts",
+        "acc_cap",
+        "entry_cap",
+        "gk",
+        "gsub",
+        "gx",
+        "gy",
+        "mask_cap",
+        "op",
+    )
+
+    def __init__(
+        self,
+        op: Glyphs,
+        gk: array.array[int],
+        gsub: array.array[int],
+        gx: array.array[int],
+        gy: array.array[int],
+        largest: int,
+        max_buffer: int,
+    ) -> None:
+        self.op = op
+        self.gk = gk
+        self.gsub = gsub
+        self.gx = gx
+        self.gy = gy
+        self.mask_cap = max(min(GLYPH_MASK_BYTES, max_buffer), largest)
+        self.acc_cap = min(GLYPH_ACC_BYTES, max_buffer)  # a job may still need one row
+        self.entry_cap = max(1, min(GLYPH_ENTRIES, max_buffer // 32))
+        self._starts: list[tuple[int, int]] | None = None
+
+    def starts(self) -> list[tuple[int, int]]:
+        if self._starts is None:
+            self._starts = self.op.outline_starts()
+        return self._starts
+
+    def keys(self, job: _Job, a: int, b: int) -> dict[int, int]:
+        """The masks (outline << 8 | sub -> bytes) of glyphs [a, b) that meet the job's rows."""
+        op = self.op
+        widths, heights = op.widths, op.heights
+        gk, gsub, gy = self.gk, self.gsub, self.gy
+        out: dict[int, int] = {}
+        for j in range(a, b):
+            k = gk[j]
+            if gy[j] < job.y1 and gy[j] + heights[k] > job.y0:
+                out[k << 8 | gsub[j]] = 8 * widths[k] * heights[k]
+        return out
+
+
 class Renderer:
     """Programs and buffers of one context, and the render loop."""
 
@@ -251,6 +380,9 @@ class Renderer:
         self.rect = _Program(gl, [(vs, S.RECT_VS), (fs, S.RECT_FS)])
         self.layer = _Program(gl, [(vs, S.LAYER_VS), (fs, S.LAYER_FS)])
         self.cover = _Program(gl, [(vs, S.COVER_VS), (fs, S.COVER_FS)])
+        self.glyph_pack = _Program(gl, [(cs, S.GLYPH_PACK_CS)])
+        self.glyph_acc = _Program(gl, [(cs, S.GLYPH_ACC_CS)])
+        self.glyph_cover = _Program(gl, [(vs, S.GLYPH_COVER_VS), (fs, S.GLYPH_COVER_FS)])
         self.poly = [
             _Program(
                 gl,
@@ -278,6 +410,9 @@ class Renderer:
         self.stack: list[_Surface] = []
         self.opacities: list[float] = []
         self.bound: _Surface | None = None
+        # glyph masks of this render: key -> start (in doubles) in the "gmasks" buffer
+        self.masks: dict[tuple[object, ...], int] = {}
+        self.masks_used = 0  # doubles
         err = gl.glGetError()
         if err != G.GL_NO_ERROR:
             raise GLUnavailable(f"OpenGL error 0x{err:x} during setup")
@@ -427,6 +562,8 @@ class Renderer:
             self.stack.clear()
             self.opacities.clear()
             self.bound = None
+            self.masks.clear()
+            self.masks_used = 0
             self._trim()
         err = gl.glGetError()
         if err != G.GL_NO_ERROR:
@@ -491,6 +628,8 @@ class Renderer:
                 self._circles(op)
             elif isinstance(op, Rects):
                 self._rects(op)
+            elif isinstance(op, Glyphs):
+                self._glyphs(op)
             elif isinstance(op, LayerBegin):
                 s = self._surface_for(len(self.stack))
                 s.ready = False
@@ -605,37 +744,293 @@ class Renderer:
             self.buf("fill_colors" if k == 6 else "stroke_colors").bind(k, 0)
         self.gl.glDrawArraysInstanced(G.GL_TRIANGLE_STRIP, 0, 4, 1)
 
+    # --- glyphs ---
+
+    def _glyphs(self, op: Glyphs) -> None:
+        """Each label: the clamped sum of its glyph masks, blended once (DISPLAYLIST.md 4).
+
+        Masks are computed by the polygon passes (``u_mask``) on first use and
+        kept for the render. Labels are processed in batches ("jobs": a label,
+        or a band of its rows when its accumulators exceed the budget): their
+        accumulators are zeroed, the k-th glyphs of all jobs are added by one
+        dispatch per k (glyph order, no two invocations on one cell), and one
+        instanced draw blends each job's clamped sums.
+        """
+        colors = op.colors
+        if colors.mode == 0 or len(op) == 0:
+            return
+        ox, oy, tw, th = self.tile
+        tx1, ty1 = ox + tw, oy + th
+        widths, heights = op.widths, op.heights
+        outline, x16s, y16s = op.outline, op.x16, op.y16
+        shared = _rgba32(colors.rgba) if colors.mode == 1 else 0
+        rgba = colors.rgba
+        # the visible glyphs (meeting the tile), label by label
+        gk = array.array("I")
+        gsub = array.array("I")
+        gx = array.array("i")
+        gy = array.array("i")
+        # per label with visible glyphs: color, first and end glyph, box in the tile
+        lab = array.array("q")
+        g = 0
+        for i, n in enumerate(op.label_glyphs):
+            first = g
+            g += n
+            c = shared if colors.mode == 1 else int.from_bytes(rgba[4 * i : 4 * i + 4], "little")
+            if c >> 24 == 0:
+                continue
+            start = len(gk)
+            bx0 = by0 = INT_MAX
+            bx1 = by1 = INT_MIN
+            for j in range(first, g):
+                k, x, y = outline[j], x16s[j], y16s[j]
+                gxj, gyj = x >> 4, y >> 4
+                x0, x1 = max(gxj, ox), min(gxj + widths[k], tx1)
+                y0, y1 = max(gyj, oy), min(gyj + heights[k], ty1)
+                if x1 <= x0 or y1 <= y0:
+                    continue
+                gk.append(k)
+                gsub.append((x & 15) | (y & 15) << 4)
+                gx.append(gxj)
+                gy.append(gyj)
+                bx0, bx1 = min(bx0, x0), max(bx1, x1)
+                by0, by1 = min(by0, y0), max(by1, y1)
+            if len(gk) > start:
+                lab.extend((c, start, len(gk), bx0, by0, bx1, by1))
+        if not lab:
+            return
+        largest = 8 * max(map(operator.mul, widths, heights, strict=True))
+        ctx = _GlyphCtx(op, gk, gsub, gx, gy, largest, self.max_buffer)
+        # jobs, batched within the budgets
+        batch: list[_Job] = []
+        keys: dict[int, int] = {}  # (outline << 8 | sub) -> mask bytes
+        acc_bytes = entries = 0
+        for li in range(0, len(lab), 7):
+            c, a, b, bx0, by0, bx1, by1 = lab[li : li + 7]
+            bw = bx1 - bx0
+            rows = max(1, ctx.acc_cap // (8 * bw))
+            for y0 in range(by0, by1, rows):
+                job = _Job(c, a, b, bx0, y0, bw, min(by1, y0 + rows))
+                jkeys = ctx.keys(job, a, b)
+                if job.n > ctx.entry_cap or sum(jkeys.values()) > ctx.mask_cap:
+                    self._glyph_batch(ctx, batch, keys)
+                    batch, keys, acc_bytes, entries = [], {}, 0, 0
+                    self._glyph_segments(ctx, job)
+                    continue
+                new = sum(v for kk, v in jkeys.items() if kk not in keys)
+                size = 8 * bw * (job.y1 - y0)
+                if batch and (
+                    sum(keys.values()) + new > ctx.mask_cap
+                    or acc_bytes + size > ctx.acc_cap
+                    or entries + job.n > ctx.entry_cap
+                ):
+                    self._glyph_batch(ctx, batch, keys)
+                    batch, keys, acc_bytes, entries = [], {}, 0, 0
+                job.lbase = acc_bytes // 8
+                batch.append(job)
+                keys.update(jkeys)
+                acc_bytes += size
+                entries += job.n
+        self._glyph_batch(ctx, batch, keys)
+
+    def _glyph_batch(self, ctx: _GlyphCtx, batch: list[_Job], keys: dict[int, int]) -> None:
+        if not batch:
+            return
+        last = batch[-1]
+        gacc = self.buf("gacc")
+        gacc.zero(8 * (last.lbase + last.bw * (last.y1 - last.y0)))
+        self._ensure_masks(ctx, keys)
+        self._glyph_sum(ctx, [(job, job.a, job.b) for job in batch])
+        self._glyph_cover(batch)
+
+    def _glyph_segments(self, ctx: _GlyphCtx, job: _Job) -> None:
+        """A job whose masks or glyphs exceed a budget: its glyphs in segments, in order."""
+        job.lbase = 0
+        self.buf("gacc").zero(8 * job.bw * (job.y1 - job.y0))
+        a = job.a
+        while a < job.b:
+            keys: dict[int, int] = {}
+            total = n = 0
+            b = a
+            while b < job.b:
+                one = ctx.keys(job, b, b + 1)
+                more = sum(v for kk, v in one.items() if kk not in keys)
+                if n and (total + more > ctx.mask_cap or n + 1 > ctx.entry_cap):
+                    break
+                keys.update(one)
+                total += more
+                n += 1
+                b += 1
+            self._ensure_masks(ctx, keys)
+            self._glyph_sum(ctx, [(job, a, b)])
+            a = b
+        self._glyph_cover([job])
+
+    def _ensure_masks(self, ctx: _GlyphCtx, keys: dict[int, int]) -> None:
+        """Compute the masks of ``keys`` that this render has not kept (all fit the cap)."""
+        op = ctx.op
+        tk = (op.table, op.rule)
+        masks = self.masks
+        missing = [kk for kk in keys if (tk, kk) not in masks]
+        if not missing:
+            return
+        gm = self.buf("gmasks")
+        need = sum(keys[kk] for kk in missing)
+        end = 8 * self.masks_used + need
+        if end > ctx.mask_cap or end > gm.capacity:
+            # start over: the cap is reached, or the buffer grows (which drops its contents)
+            masks.clear()
+            self.masks_used = 0
+            missing = list(keys)
+            need = end = sum(keys.values())
+            gm.reserve(end)
+        base = self.masks_used
+        off = base
+        self.masks_used = base + need // 8
+        gm.clear_range(8 * base, need)
+        starts = ctx.starts()
+        rule = 1 if op.rule == "evenodd" else 0
+        group = _MaskGroup()
+        for kk in missing:
+            k, sub = kk >> 8, kk & 255
+            w, h = op.widths[k], op.heights[k]
+            masks[(tk, kk)] = off
+            c0, v0 = starts[k]
+            nc = op.contours[k]
+            counts = op.contour_counts[c0 : c0 + nc]
+            nv = sum(counts)
+            if group.nv and group.nv + nv > MAX_CHUNK_VERTICES:
+                self._mask_group(group)  # host memory stays bounded too
+                group = _MaskGroup()
+            group.mbase.append(off)
+            group.item_contours.append(nc)
+            group.contour_counts.extend(counts)
+            group.xy.extend(op.xy[2 * v0 : 2 * (v0 + nv)])
+            group.info.append(0xFF000000)
+            group.info.append(rule | sub << 1 | w << 9)
+            group.tall = max(group.tall, h)
+            group.nv += nv
+            off += w * h
+        self._mask_group(group)
+
+    def _mask_group(self, g: _MaskGroup) -> None:
+        """Rasterize masks (rows [0, tallest)) into their zeroed ranges of "gmasks"."""
+        if g.mbase:
+            self._polygons(g.xy, g.item_contours, g.contour_counts, g.info, 0, g.tall, g.mbase)
+
+    def _glyph_sum(self, ctx: _GlyphCtx, parts: list[tuple[_Job, int, int]]) -> None:
+        """Add glyphs [a, b) of each job to its accumulators, one dispatch per glyph rank."""
+        op = ctx.op
+        tk = (op.table, op.rule)
+        masks = self.masks
+        widths, heights = op.widths, op.heights
+        gk, gsub, gx, gy = ctx.gk, ctx.gsub, ctx.gx, ctx.gy
+        ox, tx1 = self.tile[0], self.tile[0] + self.tile[2]
+        ents: list[array.array[int]] = []
+        pres: list[array.array[int]] = []
+        for job, a, b in parts:
+            r = 0
+            y0, y1 = job.y0, job.y1
+            for j in range(a, b):
+                k, gxj, gyj = gk[j], gx[j], gy[j]
+                w, h = widths[k], heights[k]
+                yy0, yy1 = max(gyj, y0), min(gyj + h, y1)
+                if yy1 <= yy0:
+                    continue
+                x0, x1 = max(gxj, ox), min(gxj + w, tx1)
+                moff = masks[(tk, k << 8 | gsub[j])]
+                if r == len(ents):
+                    ents.append(array.array("I"))
+                    pres.append(array.array("I", [0]))
+                pre = pres[r]
+                ents[r].extend(
+                    (
+                        moff + (yy0 - gyj) * w + (x0 - gxj),
+                        job.lbase + (yy0 - y0) * job.bw + (x0 - job.bx0),
+                        x1 - x0,
+                        w,
+                        job.bw,
+                        0,
+                        0,
+                        0,
+                    )
+                )
+                pre.append(pre[-1] + (x1 - x0) * (yy1 - yy0))
+                r += 1
+        if not ents:
+            return
+        ent = array.array("I")
+        pre_all = array.array("I")
+        bounds = []
+        for e, p in zip(ents, pres, strict=True):
+            e0 = len(pre_all)
+            ent.extend(e)
+            pre_all.extend(p[:-1])
+            bounds.append((e0, len(pre_all), p[-1]))
+        buf = self.buf
+        buf("gent").bind(0, buf("gent").upload(ent))
+        buf("gpre").bind(1, buf("gpre").upload(pre_all))
+        buf("gmasks").bind(2, 8 * self.masks_used)
+        last = parts[-1][0]
+        buf("gacc").bind(3, 8 * (last.lbase + last.bw * (last.y1 - last.y0)))
+        prog = self.glyph_acc
+        prog.use()
+        for e0, e1, n in bounds:
+            prog.set_u("u_e0", e0)
+            prog.set_u("u_e1", e1)
+            self._dispatch(prog, n)
+
+    def _glyph_cover(self, jobs: list[_Job]) -> None:
+        labels = array.array("i")
+        for job in jobs:
+            c = job.color
+            labels.extend(
+                (job.lbase, job.bx0, job.y0, job.bw, job.y1, c - (1 << 32) if c >> 31 else c, 0, 0)
+            )
+        last = jobs[-1]
+        self.buf("gacc").bind(3, 8 * (last.lbase + last.bw * (last.y1 - last.y0)))
+        self.buf("glabels").bind(4, self.buf("glabels").upload(labels))
+        self._target()
+        self._common(self.glyph_cover)
+        self.gl.glDrawArraysInstanced(G.GL_TRIANGLE_STRIP, 0, 4, len(jobs))
+
     # --- polygons ---
 
     def _fill_polygons(self, op: FillPolygons) -> None:
-        ni = len(op)
-        if ni == 0:
+        if len(op) == 0:
             return
-        istart = array.array("I", accumulate(op.item_contours, initial=0))
-        cstart = array.array("I", accumulate(op.contour_counts, initial=0))
-        info = array.array("I", bytes(8 * ni))
+        info = array.array("I", bytes(8 * len(op)))
         info[0::2] = array.array("I", bytes(op.colors))
         info[1::2] = array.array("I", op.rules)
-        ctx = (op, istart, cstart, info)
         oy, th = self.tile[1], self.tile[3]
+        self._polygons(op.xy, op.item_contours, op.contour_counts, info, oy, oy + th, None)
+
+    def _polygons(
+        self,
+        xy: Any,
+        item_contours: Any,
+        contour_counts: Any,
+        info: array.array[int],
+        rlo: int,
+        rhi: int,
+        mbase: array.array[int] | None,
+    ) -> None:
+        """Fill polygon items: blended onto the target, or (``mbase``) packed into glyph masks."""
+        ni = len(item_contours)
+        istart = array.array("I", accumulate(item_contours, initial=0))
+        cstart = array.array("I", accumulate(contour_counts, initial=0))
+        ctx = _PolyCtx(xy, istart, cstart, info, mbase)
         i0 = 0
         while i0 < ni:
             # items [i0, i1) with at most MAX_CHUNK_VERTICES vertices (at least one item)
             v0 = cstart[istart[i0]]
             k = bisect_right(cstart, v0 + MAX_CHUNK_VERTICES) - 1
             i1 = max(i0 + 1, min(ni, bisect_right(istart, k) - 1))
-            self._poly_chunk(ctx, i0, i1, oy, oy + th)
+            self._poly_chunk(ctx, i0, i1, rlo, rhi)
             i0 = i1
 
-    def _poly_chunk(
-        self,
-        ctx: tuple[FillPolygons, array.array[int], array.array[int], array.array[int]],
-        i0: int,
-        i1: int,
-        rlo: int,
-        rhi: int,
-    ) -> None:
-        op, istart, cstart, info = ctx
+    def _poly_chunk(self, ctx: _PolyCtx, i0: int, i1: int, rlo: int, rhi: int) -> None:
+        istart, cstart, info = ctx.istart, ctx.cstart, ctx.info
         k0, k1 = istart[i0], istart[i1]
         v0, v1 = cstart[k0], cstart[k1]
         nv = v1 - v0
@@ -655,7 +1050,8 @@ class Renderer:
             p.set_u("u_ni", ni)
             p.set_i("u_rlo", rlo)
             p.set_i("u_rhi", rhi)
-        buf("xy").bind(0, buf("xy").upload(op.xy[2 * v0 : 2 * v1]))
+            p.set_i("u_mask", 0 if ctx.mbase is None else 1)
+        buf("xy").bind(0, buf("xy").upload(ctx.xy[2 * v0 : 2 * v1]))
         buf("cstart").bind(1, buf("cstart").upload(cstart[k0 : k1 + 1]))
         buf("istart").bind(2, buf("istart").upload(istart[i0 : i1 + 1]))
         buf("info").bind(3, buf("info").upload(info[2 * i0 : 2 * i1]))
@@ -714,19 +1110,18 @@ class Renderer:
         buf("pcs").bind(13, 32 * total_e)
         self._dispatch(passes[3], nv)
         self._dispatch(passes[4], nslots)
+        if ctx.mbase is not None:
+            buf("mbase").bind(0, buf("mbase").upload(ctx.mbase[i0:i1]))
+            gm = buf("gmasks")
+            gm.bind(1, 8 * self.masks_used)
+            self._dispatch(self.glyph_pack, nslots)
+            return
         self._target()
         prog = self.cover
         self._common(prog)
         self.gl.glDrawArraysInstanced(G.GL_TRIANGLE_STRIP, 0, 4, nslots)
 
-    def _split(
-        self,
-        ctx: tuple[FillPolygons, array.array[int], array.array[int], array.array[int]],
-        i0: int,
-        i1: int,
-        rlo: int,
-        rhi: int,
-    ) -> None:
+    def _split(self, ctx: _PolyCtx, i0: int, i1: int, rlo: int, rhi: int) -> None:
         """Render a chunk that does not fit the buffers in halves (items, else rows)."""
         if i1 - i0 > 1:
             mid = (i0 + i1) // 2
