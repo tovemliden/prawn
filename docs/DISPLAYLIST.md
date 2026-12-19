@@ -209,8 +209,9 @@ the canvas and to the band). Labels are painted in order; two labels that
 overlap blend twice, as two `FillPolygons` items would. The sum equals the
 coverage of the union of the glyphs (what one `FillPolygons` item of all
 of them would paint) where the glyphs do not overlap; lowering emits a
-label as `Glyphs` only when the ink boxes of its glyphs are disjoint, so
-the clamp never applies to lowered lists.
+label as `Glyphs` only when its glyphs' polygons stay apart (by more than
+the snapping can move them, DESIGN.md 4.6), so for lowered lists the sum
+never exceeds 1 except by float rounding.
 
 Every backend computes `M` with the same float operations (the polygon
 rasterizer, which all backends already share bit for bit, on exactly
@@ -312,8 +313,8 @@ clip geometry to the target and may cap the number of edges they process.
 For `Glyphs`, the memory a backend spends on masks must not grow with
 hostile input beyond the list's own size: `prawn-rs` caches at most 64 MiB
 of masks per render (masks past that are recomputed where they are used)
-and accumulates a label in a buffer no larger than the band it is
-rendering; the reference caches masks per band and op table.
+and accumulates a label in strips of at most 2^16 pixels, whatever the
+label's extent; the reference caches masks per band and op table.
 
 ## 6. Precision and limits
 

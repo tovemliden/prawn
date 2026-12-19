@@ -85,9 +85,12 @@ the reference. On a GPU `gl` comes first; that has not been measured yet.
 
 ## How it renders
 
-The output is **byte-identical to the reference backend** on all 61
-conformance scenes (native and fallback ops, antialiased and not) and on
-random display lists; no `[gl]` tolerance overrides are needed. The
+The output is **byte-identical to the reference backend** for the same
+display list: on all 62 conformance scenes in fallback mode (antialiased
+and not) and on random display lists; with native ops too, except on text,
+where this backend gets the `Glyphs` fallback (below) and differs from the
+reference's native glyph masks by at most 1/255 in a few pixels. No `[gl]`
+tolerance overrides are needed. The
 shaders are ports of the reference's Python code, in double precision,
 doing the same float operations in the same order.
 
