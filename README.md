@@ -175,6 +175,17 @@ primitives, and writes `bench/results/latest.json`. The numbers for the
 reference backend on one machine are in
 [`bench/results/baseline.json`](bench/results/baseline.json).
 
+`bench/compare/` draws the same scenes (primitives, text, a scatter plot, a
+line chart, a map) with prawn and with Skia, OpenCV, Pillow, Cairo, aggdraw,
+matplotlib and moderngl, and reports speed next to each library's pixel error
+against prawn's exact coverage. The other libraries are an optional
+dependency group, never installed with prawn:
+
+```sh
+uv sync --group compare --inexact
+uv run python bench/compare/run.py --canvas 256,1024,4096
+```
+
 ## Development
 
 Requires [uv](https://docs.astral.sh/uv/). Python 3.14 or newer.

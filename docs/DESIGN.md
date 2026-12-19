@@ -852,6 +852,7 @@ prawn/
 │   │   └── golden/*.png        # reference renders (reviewed in PRs)
 │   └── properties/             # property-based tests
 ├── bench/                      # benchmarks, tracked over time
+│   └── compare/                # prawn vs. other libraries (optional `compare` group)
 ├── native/
 │   ├── prawn-rs/               # Rust crate + PyO3 bindings: the `rust` backend (M6)
 │   └── prawn-gl/               # GL backend (later)
@@ -941,6 +942,22 @@ The runtime needs nothing beyond the stdlib. Development uses:
 
 These are declared as a development dependency group in `pyproject.toml`
 (`[dependency-groups] dev`) and are never installed with the package.
+
+A second, optional group, `compare`, holds the libraries that
+`bench/compare/` measures prawn against (NumPy, Pillow, OpenCV, Skia,
+pycairo, aggdraw, matplotlib, moderngl). It is installed only on request
+(`uv sync --group compare --inexact`), never by CI's core jobs and never with
+the package; `tests/unit/test_compare.py` skips each library that is absent.
+The suite draws the same seeded scenes with every library (circles with and
+without alpha, rects, lines, text labels, and three real-world scenes: a
+scatter plot and a line chart with axes, ticks and labels, and a map of
+outlined filled polygons) at several item counts and canvas sizes, and
+reports each library's time (end to end, from Python data to an RGB image in
+memory, best and median of rotating rounds) next to its accuracy: mean
+absolute error and share of channels off by more than 8/255 against prawn's
+exact coverage. Libraries that cannot draw an op (alpha in OpenCV, text in
+moderngl) skip that scene. Results go to `bench/results/compare-*.json`
+and a Markdown table.
 
 ### 9.4 CI matrix
 

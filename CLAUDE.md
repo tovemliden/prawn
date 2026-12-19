@@ -66,6 +66,11 @@ libgl1-mesa-dri`; details in `native/prawn-gl/README.md`): `uv pip install
 native/prawn-gl/tests`; `prawn_gl.probe()` says why it is unavailable;
 `uv run python bench/gl.py` benchmarks it against every available backend.
 
+Competitor benchmark: `uv sync --group compare --inexact` (Skia, OpenCV,
+Pillow, Cairo, aggdraw, matplotlib, moderngl; never a dependency of prawn),
+then `uv run python bench/compare/run.py` (`--help` for kinds, sizes and
+canvases; results in `bench/results/compare-*`).
+
 `backend="auto"` order (DESIGN.md 7.1): `gl` on a GPU, `rust-avx512`,
 `rust-avx2`, `rust-neon`, `rust`, `gl` on a software renderer (llvmpipe),
 `reference`. CI for the native backends is `.github/workflows/native.yml`

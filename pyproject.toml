@@ -23,6 +23,17 @@ dev = [
     "ruff>=0.17",
     "ty>=1.4",
 ]
+# Other drawing libraries, for bench/compare only (`uv sync --group compare`).
+compare = [
+    "numpy>=2.5",
+    "pillow>=13.0",
+    "opencv-python-headless>=5.1",
+    "skia-python>=144.1",
+    "pycairo>=1.29",
+    "aggdraw>=1.5",
+    "matplotlib>=3.11",
+    "moderngl>=5.13",
+]
 
 [build-system]
 requires = ["uv_build>=0.11,<0.12"]
@@ -61,13 +72,26 @@ select = [
 [tool.ty.analysis]
 # The native backends are separate, optional distributions. The core lint job
 # runs without them installed; their own CI jobs type-check against them.
-allowed-unresolved-imports = ["prawn_rs", "prawn_rs.**", "prawn_gl", "prawn_gl.**"]
+allowed-unresolved-imports = [
+    "prawn_rs", "prawn_rs.**", "prawn_gl", "prawn_gl.**",
+    # bench/compare's optional libraries (`uv sync --group compare`); skia has no stubs.
+    "numpy", "numpy.**", "PIL", "PIL.**", "cv2", "skia", "cairo", "aggdraw",
+    "matplotlib", "matplotlib.**", "moderngl",
+]
 
 [[tool.ty.overrides]]
 # These tests deliberately pass wrong types to native classes. Without the
 # native packages installed, ty can't see those types and would report the
 # `ty: ignore` comments as unused.
 include = ["native/*/tests/**"]
+
+[tool.ty.overrides.rules]
+unused-ignore-comment = "ignore"
+
+[[tool.ty.overrides]]
+# The libraries bench/compare drives are optional: without them installed,
+# its `ty: ignore` comments for their stubs' gaps are unused.
+include = ["bench/compare/**"]
 
 [tool.ty.overrides.rules]
 unused-ignore-comment = "ignore"

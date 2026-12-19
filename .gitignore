@@ -45,5 +45,7 @@ tests/conformance/_artifacts/
 
 # --- Benchmark and example output ---
 bench/results/*.json
+bench/results/*.md
+bench/results/*.png
 !bench/results/baseline.json
 examples/out/
