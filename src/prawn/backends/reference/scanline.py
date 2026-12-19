@@ -40,6 +40,45 @@ crossings into pieces with a fixed role (entering, leaving or neither),
 and each piece adds its exact area as above. No sub-scanline sampling is
 involved anywhere.
 
+**Clusters.** Cutting a whole row at every endpoint would make a row cost
+(cuts x edges): a long dense stroke (many overlapping pieces, filled as
+one nonzero item) has both in the hundreds in every row, so its cost grew
+with the square of its length. Instead each row is filled cluster by
+cluster, left to right. An edge's extent in the row is [min x, max x] of
+its piece there (the clamped x at its two ends in the row: x is monotone
+along an edge, so every x computed for it lies in between); the connected
+components of these extents (touching ones connect) do not overlap, so
+inside a component's columns the winding number is the winding entering
+it from the left plus that of its own edges left of the point. A cluster
+is cut into sub-bands only at its own edges' endpoints, and its sub-bands
+hold only its own edges, entered with that winding (the coverage between
+and right of clusters is carried by the running sum, as before).
+
+That is exact when the winding entering a cluster is the same at every
+height of the row. It is the summed direction of the edges left of the
+cluster that are present at that height, which changes only at an edge
+endpoint inside the row: by +d where an edge starts, -d where one ends.
+At a contour vertex between two non-horizontal edges those cancel, but
+not at the two ends of a horizontal segment (dropped as an edge) or of a
+piece cut where an edge crosses the canvas border, if the two ends fall
+into different components. So components are joined into one cluster,
+left to right, until the changes of everything up to the cluster sum to
+zero at every height (a map from height to summed change and a count of
+its non-zero entries); only then does the next cluster start, entered
+with the winding up to it (the directions of its edges present at the
+row's top). Joining is always correct (one cluster of everything is the
+algorithm without clusters), and the same holds for evenodd (only the
+parity of the entering winding matters). The result is the same exact
+area as before, summed in another order: pixels may differ in the last
+float bit, so by 1/255 at a rounding boundary, and every backend computes
+the same clusters with the same floats. A row whose edges all span it has
+no cuts: its one sub-band is bit for bit what its clusters compute (the
+pieces of different clusters never interleave or cross), so it is filled
+as one, without clustering. A row with cuts is split only when (edge
+endpoints inside it) x (active edges) exceeds ``CLUSTER_WORK``: a smaller
+row (the outline of a small shape, a polygon's vertex) is one cluster,
+where finding clusters costs more than it saves.
+
 **antialias=False.** Each pixel is in or out by the winding number at its
 center: a row samples y = j + 0.5, and an interval [xa, xb) between
 crossings covers the pixels whose center x + 0.5 lies in it. Edges are
@@ -69,6 +108,12 @@ the segment from (xa, ya) down to (xa + dx, ya + dy), dy > 0. Its x at y is
 """
 
 _by_y0 = itemgetter(0)
+
+CLUSTER_WORK = 1024
+"""A row is split into clusters only if (edge endpoints inside it) x (active
+edges) exceeds this; a smaller row is one cluster, where splitting costs
+more than it saves. Part of the raster contract: it decides how the exact
+area is summed, so every backend uses the same value."""
 
 
 class SpanSink(Protocol):
@@ -197,18 +242,94 @@ def _fill_coverage(sink: SpanSink, edges: list[Edge], evenodd: bool) -> None:
             continue
         cells: dict[int, float] = {}
         deltas: dict[int, float] = {}
-        cuts = {top, bottom}
+        ends = 0  # edge endpoints inside the row
         for e in active:
             if e[0] > top:
-                cuts.add(e[0])
+                ends += 1
             if e[1] < bottom:
-                cuts.add(e[1])
-        for a, b in pairwise(sorted(cuts)):
-            band = [e for e in active if e[0] <= a and e[1] >= b]
-            if band:
-                _sub_band(a, b, band, evenodd, width, cells, deltas)
+                ends += 1
+        if not ends:
+            # No cuts: one sub-band, which is also what every cluster gets.
+            _sub_band(top, bottom, active, 0, evenodd, width, cells, deltas)
+        elif ends * len(active) <= CLUSTER_WORK:
+            _row_part(top, bottom, active, 0, evenodd, width, cells, deltas)
+        else:
+            winding = 0
+            for group, net in _clusters(active, top, bottom):
+                _row_part(top, bottom, group, winding, evenodd, width, cells, deltas)
+                winding += net
         _emit_row(sink, j, cells, deltas)
         j += 1
+
+
+def _clusters(active: list[Edge], top: float, bottom: float) -> list[tuple[list[Edge], int]]:
+    """Split a row's active edges into clusters that can be filled independently.
+
+    Returns (edges in active order, net direction) per cluster, left to right.
+    A cluster is a union of the connected components of the edges' column
+    extents within the row (touching extents connect), closed only where
+    the sum of directions of everything up to it is the same at every
+    height of the row (see the module docstring). Every float compared
+    here is an edge's x at one of its two ends in the row.
+    """
+    ext = []
+    for r, e in enumerate(active):
+        x0 = _x(e, e[0] if e[0] > top else top)
+        x1 = _x(e, e[1] if e[1] < bottom else bottom)
+        if math.isnan(x0) or math.isnan(x1):  # no order: one cluster
+            return [(active, sum(e[7] for e in active if e[0] <= top))]
+        ext.append((x0, x1, r) if x0 <= x1 else (x1, x0, r))
+    ext.sort()
+    out: list[tuple[list[Edge], int]] = []
+    members: list[int] = []
+    # height -> change of the summed direction of the edges so far, crossing it downward
+    change: dict[float, int] = {}
+    unbalanced = 0
+    reach = ext[0][1]
+    for k, (x0, x1, r) in enumerate(ext):
+        if k and x0 > reach and not unbalanced:
+            out.append(_cluster(active, members, top))
+            members = []
+        if x1 > reach:
+            reach = x1
+        members.append(r)
+        y0, y1, d = active[r][0], active[r][1], active[r][7]
+        for y, c in ((y0, d), (y1, -d)):
+            if top < y < bottom:
+                before = change.get(y, 0)
+                change[y] = before + c
+                unbalanced += (before + c != 0) - (before != 0)
+    out.append(_cluster(active, members, top))
+    return out
+
+
+def _cluster(active: list[Edge], members: list[int], top: float) -> tuple[list[Edge], int]:
+    members.sort()
+    group = [active[r] for r in members]
+    return group, sum(e[7] for e in group if e[0] <= top)
+
+
+def _row_part(
+    top: float,
+    bottom: float,
+    group: list[Edge],
+    winding: int,
+    evenodd: bool,
+    width: int,
+    cells: dict[int, float],
+    deltas: dict[int, float],
+) -> None:
+    """Fill a cluster of a row, entered from the left with ``winding``."""
+    cuts = {top, bottom}
+    for e in group:
+        if e[0] > top:
+            cuts.add(e[0])
+        if e[1] < bottom:
+            cuts.add(e[1])
+    for a, b in pairwise(sorted(cuts)):
+        band = [e for e in group if e[0] <= a and e[1] >= b]
+        if band:
+            _sub_band(a, b, band, winding, evenodd, width, cells, deltas)
 
 
 type _Piece = tuple[float, float, int, int]
@@ -237,6 +358,7 @@ def _sub_band(
     a: float,
     b: float,
     band: list[Edge],
+    winding: int,
     evenodd: bool,
     width: int,
     cells: dict[int, float],
@@ -248,22 +370,22 @@ def _sub_band(
         # The bottom order is by (x at the bottom, x at the top, index); since
         # cur[0] >= prev[0], the two orders differ exactly when cur[1] < prev[1].
         if cur[1] < prev[1]:
-            _crossing_band(a, b, band, xs, evenodd, width, cells, deltas)
+            _crossing_band(a, b, band, xs, winding, evenodd, width, cells, deltas)
             return
         prev = cur
-    _accumulate(b - a, xs, evenodd, width, cells, deltas)
+    _accumulate(b - a, xs, winding, evenodd, width, cells, deltas)
 
 
 def _accumulate(
     h: float,
     xs: list[_Piece],
+    winding: int,
     evenodd: bool,
     width: int,
     cells: dict[int, float],
     deltas: dict[int, float],
 ) -> None:
-    winding = 0
-    inside = False
+    inside = (winding & 1) == 1 if evenodd else winding != 0
     for xa, xb, _, d in xs:
         winding += d
         now = (winding & 1) == 1 if evenodd else winding != 0
@@ -286,6 +408,7 @@ def _crossing_band(
     b: float,
     band: list[Edge],
     xs: list[_Piece],
+    winding: int,
     evenodd: bool,
     width: int,
     cells: dict[int, float],
@@ -317,7 +440,6 @@ def _crossing_band(
             order[j + 1] = f
             j -= 1
         order[j + 1] = i
-    winding = 0
     for i, (xa, xb, k, d) in enumerate(xs):
         role = _role(winding, d, evenodd)
         ev = events[i]

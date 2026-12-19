@@ -115,8 +115,10 @@ doing the same float operations in the same order.
   paths, text) run the reference's exact-area scanline (`scanline.py`) in
   compute shaders: edges are cut into per-row pieces and binned per item
   and pixel row (counting, prefix sums, scatter), each item row is then
-  computed by one invocation in the reference's edge order, cut at every
-  exact crossing into sub-bands (nonzero and evenodd), with signed areas
+  computed by one invocation in the reference's edge order, split into
+  the reference's row clusters (shell sorts and a difference array in
+  per-row scratch) and cut at every exact crossing into sub-bands
+  (nonzero and evenodd), with signed areas
   accumulated into cells and a running sum. One instanced pass then
   blends the rows onto the target, item by item. Large inputs are chunked
   (2^20 vertices per chunk, split again by items or rows when a buffer

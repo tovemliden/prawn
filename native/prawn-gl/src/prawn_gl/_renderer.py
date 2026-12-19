@@ -693,7 +693,7 @@ class Renderer:
         if (
             64 * total_e > limit
             or 16 * total_c > limit
-            or 16 * (total_e + nslots) > limit
+            or 64 * total_e + 32 * nslots > limit
             or total_e >= 1 << 31
             or 2 * total_c >= 1 << 31
         ):
@@ -708,8 +708,8 @@ class Renderer:
         acc = buf("acc")
         acc.zero(16 * total_c)
         acc.bind(11, 16 * total_c)
-        buf("cuts").reserve(16 * (total_e + nslots))
-        buf("cuts").bind(12, 16 * (total_e + nslots))
+        buf("cuts").reserve(64 * total_e + 32 * nslots)
+        buf("cuts").bind(12, 64 * total_e + 32 * nslots)
         buf("pcs").reserve(32 * total_e)
         buf("pcs").bind(13, 32 * total_e)
         self._dispatch(passes[3], nv)

@@ -23,8 +23,8 @@ img = pw.render(doc, backend=RustAvx512Backend())
 
 * **Same output as the reference.** The rasterizers are line-by-line ports
   of the pure Python reference backend (DESIGN.md 7.2): exact-area polygon
-  coverage, also where edges cross (sub-bands cut at every crossing,
-  nonzero and evenodd), analytic circles and rings, exact rects and frames,
+  coverage, also where edges cross (row clusters, sub-bands cut at every
+  crossing, nonzero and evenodd), analytic circles and rings, exact rects and frames,
   the same float operations in the same order, and the reference's rounding
   rule (DESIGN.md 6) for blending and layers. The result is byte-identical
   to the reference on every conformance scene except three, which differ

@@ -442,3 +442,54 @@ def extreme_svg_documents() -> st.SearchStrategy[pw.Document]:
     )
     size = st.floats(min_value=5e-324, allow_nan=False, allow_infinity=False)
     return st.builds(pw.Document, size, size, children=st.lists(leaf, max_size=4))
+
+
+# --- raw polygon contours for the scanline rasterizers ---
+
+
+@st.composite
+def raster_contours(
+    draw: st.DrawFn,
+    width: int,
+    height: int,
+    max_contours: int = 4,
+    max_vertices: int = 10,
+    *,
+    far: bool = True,
+) -> list[list[float]]:
+    """Contours (flat x, y lists) that stress a scanline rasterizer on a width x height canvas.
+
+    Coordinates favor the cases where rasterizers go wrong: pixel and
+    half-pixel boundaries, the canvas border (0 and width) and just inside
+    or outside it, values one ulp apart, far off-canvas and huge values
+    (unless ``far`` is false);
+    vertices often repeat the previous x or y (vertical edges, horizontal
+    segments that join separate parts of a row), and contours are often
+    reused (coincident and overlapping edges).
+    """
+
+    def axis(limit: int) -> st.SearchStrategy[float]:
+        exact = st.integers(-2 * 2, 2 * (limit + 2)).map(lambda k: k / 2)
+        near = st.sampled_from([0.0, float(limit)]).flatmap(
+            lambda b: st.sampled_from([b, b + 1e-12, b - 1e-12, b + 5e-324])
+        )
+        free = st.floats(-2.0, limit + 2.0, allow_nan=False)
+        huge = [-1e30, -1e6, limit + 1e6, 1e30]
+        if not far:
+            return st.one_of(exact, exact, near, free, free)
+        return st.one_of(exact, exact, near, free, free, st.sampled_from(huge))
+
+    xs, ys = axis(width), axis(height)
+    out: list[list[float]] = []
+    for _ in range(draw(st.integers(1, max_contours))):
+        if out and draw(st.integers(0, 4)) == 0:
+            out.append(list(draw(st.sampled_from(out))))
+            continue
+        pts: list[float] = []
+        for _ in range(draw(st.integers(3, max_vertices))):
+            same = draw(st.integers(0, 5)) if pts else 5
+            x = pts[-2] if same == 0 else draw(xs)
+            y = pts[-1] if same in (1, 2) else draw(ys)
+            pts += [x, y]
+        out.append(pts)
+    return out

@@ -534,7 +534,7 @@ layout(std430, binding = 8) buffer EOff { uint eoff[]; };                // R + 
 layout(std430, binding = 9) buffer Rec { dvec4 rec[]; };                 // 2 per entry
 layout(std430, binding = 10) buffer COff { uint coff[]; };               // R + 1 column starts
 layout(std430, binding = 11) buffer Acc { double acc[]; };               // cells | deltas
-layout(std430, binding = 12) buffer Cuts { double cuts[]; };             // sub-band scratch
+layout(std430, binding = 12) buffer Cuts { double cuts[]; };             // row scratch (8n + 4)
 layout(std430, binding = 13) buffer Pcs { dvec4 pcs[]; };                // piece scratch
 layout(std430, binding = 14) buffer Desc { ivec4 desc[]; };              // x0, row, w, item
 """
@@ -838,9 +838,9 @@ void sort_rec(uint base, uint n) {
     }
 }
 
-void accumulate(double h, uint base, uint m) {
-    int winding = 0;
-    bool inside = false;
+void accumulate(double h, uint base, uint m, int w0) {
+    int winding = w0;
+    bool inside = inside_(w0);
     for (uint t = 0u; t < m; t++) {
         dvec4 p = pcs[base + t];
         winding += int(p.w);
@@ -858,9 +858,9 @@ bool key_less(double y, int c, uint q, double y2, int c2, uint q2) {
     return q < q2;
 }
 
-void crossing_band(double a, double b, uint base, uint m) {
+void crossing_band(double a, double b, uint base, uint m, int w0) {
     precise double h = b - a;
-    int winding = 0;
+    int winding = w0;
     for (uint i = 0u; i < m; i++) {
         dvec4 P = pcs[base + i];
         int d = int(P.w);
@@ -927,6 +927,158 @@ void crossing_band(double a, double b, uint base, uint m) {
     }
 }
 
+const double CLUSTER_WORK = 1024.0LF;  // the reference's scanline.CLUSTER_WORK
+
+// Change events (height, code) of the row clusters, sorted by height, then code.
+void sort_events(uint base, uint n) {
+    for (int g = 0; g < 16; g++) {
+        uint gap = GAPS[g];
+        for (uint i = gap; i < n; i++) {
+            double th = cuts[base + 2u * i];
+            double tc = cuts[base + 2u * i + 1u];
+            uint j = i;
+            while (j >= gap) {
+                double fh = cuts[base + 2u * (j - gap)];
+                double fc = cuts[base + 2u * (j - gap) + 1u];
+                if (!(th < fh || (th == fh && tc < fc))) break;
+                cuts[base + 2u * j] = fh;
+                cuts[base + 2u * j + 1u] = fc;
+                j -= gap;
+            }
+            cuts[base + 2u * j] = th;
+            cuts[base + 2u * j + 1u] = tc;
+        }
+    }
+}
+
+// The reference's _clusters for the slot's n entries (rec[e0..], in edge
+// order). Writes, per position p of the cluster order, cuts[cb + p] =
+// 2 * entry rank + (1 if p ends a cluster): clusters left to right, each
+// in edge order. Scratch: pcs[e0..e0+n), events at cuts[cb + 3n + 2..],
+// the difference array at cuts[cb + 7n + 2..] (n + 1).
+void cluster_row(uint e0, uint n, uint cb, double top, double bottom) {
+    bool nan_ = false;
+    for (uint t = 0u; t < n; t++) {
+        dvec4 ra = rec[2u * (e0 + t)];
+        dvec4 rb = rec[2u * (e0 + t) + 1u];
+        double x0 = xat(ra, rb, ra.x > top ? ra.x : top);
+        double x1 = xat(ra, rb, ra.y < bottom ? ra.y : bottom);
+        if (isnan(x0) || isnan(x1)) nan_ = true;
+        pcs[e0 + t] = x0 <= x1 ? dvec4(x0, x1, double(t), 0.0LF) : dvec4(x1, x0, double(t), 0.0LF);
+    }
+    if (nan_) {  // no order: one cluster
+        for (uint t = 0u; t < n; t++) cuts[cb + t] = double(2u * t + (t + 1u == n ? 1u : 0u));
+        return;
+    }
+    sort_pcs(e0, n);  // x order: (min x, max x, rank)
+    uint ev = cb + 3u * n + 2u;
+    uint ne = 0u;
+    for (uint p = 0u; p < n; p++) {
+        uint t = uint(pcs[e0 + p].z);
+        dvec4 ra = rec[2u * (e0 + t)];
+        int d = int(rec[2u * (e0 + t) + 1u].z);
+        if (ra.x > top) {
+            cuts[ev + 2u * ne] = ra.x;
+            cuts[ev + 2u * ne + 1u] = double(2u * p + (d > 0 ? 1u : 0u));
+            ne++;
+        }
+        if (ra.y < bottom) {
+            cuts[ev + 2u * ne] = ra.y;
+            cuts[ev + 2u * ne + 1u] = double(2u * p + (d < 0 ? 1u : 0u));
+            ne++;
+        }
+    }
+    sort_events(ev, ne);
+    uint dif = cb + 7u * n + 2u;
+    for (uint p = 0u; p <= n; p++) cuts[dif + p] = 0.0LF;
+    // Per height, the positions between two events where the summed change
+    // of everything up to them is not zero are marked.
+    uint q = 0u;
+    while (q < ne) {
+        double y = cuts[ev + 2u * q];
+        int sum = 0;
+        while (q < ne && cuts[ev + 2u * q] == y) {
+            uint pos = uint(cuts[ev + 2u * q + 1u]) >> 1;
+            while (q < ne && cuts[ev + 2u * q] == y && (uint(cuts[ev + 2u * q + 1u]) >> 1) == pos) {
+                sum += (uint(cuts[ev + 2u * q + 1u]) & 1u) == 1u ? 1 : -1;
+                q++;
+            }
+            if (sum != 0) {
+                uint next = (q < ne && cuts[ev + 2u * q] == y)
+                    ? uint(cuts[ev + 2u * q + 1u]) >> 1 : n;
+                cuts[dif + pos] += 1.0LF;
+                cuts[dif + next] -= 1.0LF;
+            }
+        }
+    }
+    // Cluster ids: a new one at a gap in x where nothing is marked.
+    double g = 0.0LF;
+    double reach = pcs[e0].y;
+    double marked = 0.0LF;
+    for (uint p = 0u; p < n; p++) {
+        dvec4 P = pcs[e0 + p];
+        if (p > 0u && P.x > reach && marked == 0.0LF) g += 1.0LF;
+        if (P.y > reach) reach = P.y;
+        marked += cuts[dif + p];
+        pcs[e0 + p] = dvec4(g, P.z, 0.0LF, 0.0LF);
+    }
+    sort_pcs(e0, n);  // (cluster, rank)
+    for (uint p = 0u; p < n; p++) {
+        bool last = p + 1u == n || pcs[e0 + p + 1u].x != pcs[e0 + p].x;
+        cuts[cb + p] = 2.0LF * pcs[e0 + p].y + (last ? 1.0LF : 0.0LF);
+    }
+}
+
+// Fill the cluster at positions [p0, p1) of the cluster order, entered with
+// winding w0; returns its net direction.
+int row_part(uint e0, uint n, uint cb, uint p0, uint p1, double top, double bottom, int w0) {
+    uint gc = cb + n;
+    uint nc = 0u;
+    int net = 0;
+    cuts[gc + nc++] = top;
+    cuts[gc + nc++] = bottom;
+    for (uint p = p0; p < p1; p++) {
+        uint e = e0 + (uint(cuts[cb + p]) >> 1);
+        dvec4 ra = rec[2u * e];
+        if (ra.x > top) cuts[gc + nc++] = ra.x;
+        if (ra.y < bottom) cuts[gc + nc++] = ra.y;
+        if (ra.x <= top) net += int(rec[2u * e + 1u].z);
+    }
+    sort_cuts(gc, nc);
+    double a = cuts[gc];
+    for (uint q = 1u; q < nc; q++) {
+        double b = cuts[gc + q];
+        if (b == a) continue;
+        uint m = 0u;
+        for (uint p = p0; p < p1; p++) {
+            uint e = e0 + (uint(cuts[cb + p]) >> 1);
+            dvec4 ra = rec[2u * e];
+            dvec4 rb = rec[2u * e + 1u];
+            if (ra.x <= a && ra.y >= b) {
+                pcs[e0 + m] = dvec4(xat(ra, rb, a), xat(ra, rb, b), double(e), rb.z);
+                m++;
+            }
+        }
+        if (m > 0u) {
+            sort_pcs(e0, m);
+            bool crossing = false;
+            for (uint t = 1u; t < m; t++) {
+                if (pcs[e0 + t].y < pcs[e0 + t - 1u].y) {
+                    crossing = true;
+                    break;
+                }
+            }
+            if (crossing) {
+                crossing_band(a, b, e0, m, w0);
+            } else {
+                accumulate(b - a, e0, m, w0);
+            }
+        }
+        a = b;
+    }
+    return net;
+}
+
 void main() {
     uint s = gid();
     if (s >= u_n) return;
@@ -976,46 +1128,28 @@ void main() {
     }
     double top = double(j);
     double bottom = top + 1.0LF;
-    uint cb = 2u * e0 + 2u * s;
-    uint nc = 0u;
-    cuts[cb + nc++] = top;
-    cuts[cb + nc++] = bottom;
+    uint cb = 8u * e0 + 4u * s;
+    // Clusters of the row (the reference's _fill_coverage): one, in edge
+    // order, unless (edge ends inside the row) x (edges) > CLUSTER_WORK.
+    uint ends = 0u;
     for (uint t = 0u; t < n; t++) {
         dvec4 ra = rec[2u * (e0 + t)];
-        if (ra.x > top) cuts[cb + nc++] = ra.x;
-        if (ra.y < bottom) cuts[cb + nc++] = ra.y;
+        if (ra.x > top) ends++;
+        if (ra.y < bottom) ends++;
     }
-    sort_cuts(cb, nc);
-    double a = cuts[cb];
-    for (uint q = 1u; q < nc; q++) {
-        double b = cuts[cb + q];
-        if (b == a) continue;
-        uint m = 0u;
-        for (uint t = 0u; t < n; t++) {
-            uint e = e0 + t;
-            dvec4 ra = rec[2u * e];
-            dvec4 rb = rec[2u * e + 1u];
-            if (ra.x <= a && ra.y >= b) {
-                pcs[e0 + m] = dvec4(xat(ra, rb, a), xat(ra, rb, b), double(e), rb.z);
-                m++;
-            }
-        }
-        if (m > 0u) {
-            sort_pcs(e0, m);
-            bool crossing = false;
-            for (uint t = 1u; t < m; t++) {
-                if (pcs[e0 + t].y < pcs[e0 + t - 1u].y) {
-                    crossing = true;
-                    break;
-                }
-            }
-            if (crossing) {
-                crossing_band(a, b, e0, m);
-            } else {
-                accumulate(b - a, e0, m);
-            }
-        }
-        a = b;
+    if (double(ends) * double(n) > CLUSTER_WORK) {
+        cluster_row(e0, n, cb, top, bottom);
+    } else {
+        for (uint t = 0u; t < n; t++) cuts[cb + t] = double(2u * t + (t + 1u == n ? 1u : 0u));
+    }
+    int winding = 0;
+    uint p0 = 0u;
+    while (p0 < n) {
+        uint p1 = p0;
+        while ((uint(cuts[cb + p1]) & 1u) == 0u) p1++;
+        p1++;
+        winding += row_part(e0, n, cb, p0, p1, top, bottom, winding);
+        p0 = p1;
     }
     // Running sum of the deltas: coverage per column, written over the cells.
     precise double run = 0.0LF;

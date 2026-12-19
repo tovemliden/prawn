@@ -15,7 +15,10 @@ Run: ``uv run pytest native/prawn-gl/tests`` (after installing prawn-gl).
 """
 
 import array
+import math
 import os
+import random
+from itertools import pairwise
 
 import pytest
 from hypothesis import HealthCheck, given, settings
@@ -144,6 +147,60 @@ def canvas(data: st.DataObject, dl: DisplayList) -> pw.Image:
     if data.draw(st.booleans()):
         img.fill(pw.Color(200, 30, 90, 120))
     return img
+
+
+@st.composite
+def dense_stroke_contours(draw: st.DrawFn) -> tuple[int, int, list[list[float]]]:
+    """(width, height, contours): a long, dense polyline stroked as a stroker does it.
+
+    A random walk (a line chart) of up to 400 points across the canvas and
+    a bit beyond, as one positively oriented quad per segment plus a square
+    per inner vertex, all overlapping (fill nonzero): rows with hundreds of
+    edges and cuts, which the scanline splits into clusters.
+    """
+    width = draw(st.integers(20, 120))
+    height = draw(st.integers(4, 40))
+    n = draw(st.integers(2, 400))
+    hw = draw(st.sampled_from([0.375, 0.75, 1.5]))
+    step = draw(st.sampled_from([0.3, 2.0, 6.0]))
+    seed = draw(st.integers(0, 2**32 - 1))
+    rng = random.Random(seed)  # noqa: S311 - test data
+    x0, x1 = rng.uniform(-3.0, 2.0), width + rng.uniform(-2.0, 3.0)
+    y = height / 2
+    pts = []
+    for k in range(n):
+        pts.append((x0 + (x1 - x0) * k / max(n - 1, 1), y))
+        y = min(max(y + rng.gauss(0.0, step), -2.0), height + 2.0)
+    out: list[list[float]] = []
+    for (ax, ay), (bx, by) in pairwise(pts):
+        d = math.hypot(bx - ax, by - ay)
+        if d == 0.0:
+            continue
+        nx, ny = -(by - ay) / d * hw, (bx - ax) / d * hw
+        out.append([ax + nx, ay + ny, bx + nx, by + ny, bx - nx, by - ny, ax - nx, ay - ny])
+    for x, y in pts[1:-1]:
+        out.append([x - hw, y - hw, x + hw, y - hw, x + hw, y + hw, x - hw, y + hw])
+    return width, height, out
+
+
+@settings(deadline=None, max_examples=EXAMPLES // 10, suppress_health_check=[HealthCheck.too_slow])
+@given(dense_stroke_contours(), st.integers(0, 1), rgba)
+def test_dense_strokes_render_byte_identically(
+    stroke: tuple[int, int, list[list[float]]], rule: int, color: bytes
+) -> None:
+    # Rows with hundreds of edges and cuts: filled cluster by cluster, as
+    # the reference does (its CLUSTER_WORK), with the same floats.
+    width, height, contours = stroke
+    batch = FillBatch()
+    batch.add(color, rule, contours)
+    b = Builder(width, height, None)
+    b.fill_polygons(batch)
+    dl = b.finish()
+    ref = pw.Image(width, height)
+    out = pw.Image(width, height)
+    ReferenceBackend().render(dl, ref)
+    GLBackend().render(dl, out)
+    assert out == ref
 
 
 @settings(deadline=None, max_examples=EXAMPLES, suppress_health_check=[HealthCheck.too_slow])

@@ -3,11 +3,13 @@
 //! A line-by-line port of `prawn.backends.reference.scanline` (read its
 //! docstring for the algorithm): edges are clipped to the band's rows and
 //! to the canvas columns (off-canvas parts become vertical edges on the
-//! border), every pixel row is cut at edge endpoints into sub-bands, the
-//! pieces of a sub-band are sorted and walked, and crossings inside a
-//! sub-band are found by an insertion sort and cut exactly. Every float
-//! operation is the reference's, in the reference's order, so the
-//! coverage is bit-for-bit the reference's and so are the pixels.
+//! border), every pixel row is split into clusters (if it has enough
+//! work: `cluster_row`) and each cluster cut at its own edge endpoints
+//! into sub-bands, the pieces of a sub-band are sorted and walked, and
+//! crossings inside a sub-band are found by an insertion sort and cut
+//! exactly. Every float operation is the reference's, in the reference's
+//! order, so the coverage is bit-for-bit the reference's and so are the
+//! pixels.
 //!
 //! The only structural difference: the reference accumulates a row in two
 //! dicts (`cells`, `deltas`) and walks their sorted keys; here they are
@@ -86,6 +88,10 @@ pub fn ceil_i(x: f64) -> i64 {
     }
 }
 
+/// A row is split into clusters only if (edge ends inside it) x (active
+/// edges) exceeds this: the reference's `CLUSTER_WORK`.
+const CLUSTER_WORK: usize = 1024;
+
 /// (x at the top, x at the bottom, index in the active list, direction).
 type Piece = (f64, f64, usize, i64);
 
@@ -101,6 +107,12 @@ pub struct PolyScratch {
     pieces: Vec<Piece>,
     events: Vec<(usize, f64, i64)>,
     order: Vec<usize>,
+    // row clusters (see `cluster_row`)
+    ext: Vec<(f64, f64, usize)>,
+    changes: Vec<(f64, usize, i64)>,
+    unbalanced: Vec<i64>,
+    groups: Vec<(usize, usize, i64)>,
+    grouped: Vec<usize>,
     xcache: Vec<f64>,
     cells: Vec<f64>,
     deltas: Vec<f64>,
@@ -234,7 +246,12 @@ impl PolyScratch {
             // active edge in active order: exactly what the general sweep
             // below computes, without its sorting and membership bookkeeping
             // (most rows of lines, strokes and glyphs).
-            if self.active.iter().all(|e| e.y0 <= top && e.y1 >= bottom) {
+            let ends: usize = self
+                .active
+                .iter()
+                .map(|e| (e.y0 > top) as usize + (e.y1 < bottom) as usize)
+                .sum();
+            if ends == 0 {
                 self.spanning_band(k, top, bottom, evenodd, w, cached);
                 cached = true;
                 self.emit_row(sink, k, j, w);
@@ -242,56 +259,201 @@ impl PolyScratch {
                 continue;
             }
             cached = false;
-            self.cuts.clear();
-            self.cuts.push(top);
-            self.cuts.push(bottom);
-            for e in &self.active {
-                if e.y0 > top {
-                    self.cuts.push(e.y0);
-                }
-                if e.y1 < bottom {
-                    self.cuts.push(e.y1);
-                }
-            }
-            self.cuts.sort_by(|a, b| cmp(*a, *b));
-            self.cuts.dedup_by(|a, b| a == b);
-            // The sub-band (a, b) holds the active edges with y0 <= a and
-            // y1 >= b (the reference filters the active list per sub-band).
-            // Sweeping the cuts upward, an edge joins at its y0 and leaves
-            // once b passes its y1, so membership is kept incrementally:
-            // O(n log n) per row instead of O(cuts * active). Members stay
-            // sorted by active index, the order the reference's filter keeps.
-            let n_act = self.active.len();
-            self.by_start.clear();
-            self.by_start.extend(0..n_act);
-            self.by_end.clear();
-            self.by_end.extend(0..n_act);
-            let act = &self.active;
-            self.by_start.sort_by(|&p, &q| cmp(act[p].y0, act[q].y0));
-            self.by_end.sort_by(|&p, &q| cmp(act[p].y1, act[q].y1));
-            self.members.clear();
-            let (mut si, mut ei) = (0, 0);
-            for c in 0..self.cuts.len() - 1 {
-                let (a, b) = (self.cuts[c], self.cuts[c + 1]);
-                while si < n_act && self.active[self.by_start[si]].y0 <= a {
-                    let idx = self.by_start[si];
-                    if let Err(pos) = self.members.binary_search(&idx) {
-                        self.members.insert(pos, idx);
-                    }
-                    si += 1;
-                }
-                while ei < n_act && self.active[self.by_end[ei]].y1 < b {
-                    if let Ok(pos) = self.members.binary_search(&self.by_end[ei]) {
-                        self.members.remove(pos);
-                    }
-                    ei += 1;
-                }
-                if !self.members.is_empty() {
-                    self.sub_band(k, a, b, evenodd, w);
-                }
+            // Fill the row cluster by cluster, left to right, each entered
+            // with the summed direction of the clusters to its left (one
+            // cluster if the row is small: the reference's CLUSTER_WORK).
+            self.cluster_row(top, bottom, ends);
+            let mut winding = 0i64;
+            for g in 0..self.groups.len() {
+                let (g0, g1, net) = self.groups[g];
+                self.row_part(k, top, bottom, g0, g1, winding, evenodd, w);
+                winding += net;
             }
             self.emit_row(sink, k, j, w);
             j += 1;
+        }
+    }
+
+    /// Split the active edges of the row [top, bottom] into clusters, as
+    /// the reference's `_clusters`: `groups` gets (start, end, net
+    /// direction) per cluster, left to right, `grouped[start..end]` its
+    /// edges' active indices in active order.
+    ///
+    /// The connected components of the edges' column extents in the row
+    /// (touching extents connect) are joined into one cluster until the
+    /// summed direction of the edges up to it changes at no height inside
+    /// the row. Here that is a sort, not a map: a change event (height,
+    /// position in x order, +-direction) per edge end inside the row,
+    /// sorted by height and position; within one height, the positions
+    /// between two events where the running sum is not zero are marked
+    /// (a difference array), and a component boundary is a cluster
+    /// boundary where nothing is marked.
+    fn cluster_row(&mut self, top: f64, bottom: f64, ends: usize) {
+        let n = self.active.len();
+        self.groups.clear();
+        self.grouped.clear();
+        self.ext.clear();
+        if ends.saturating_mul(n) <= CLUSTER_WORK {
+            // one cluster (its net direction is never used)
+            self.grouped.extend(0..n);
+            self.groups.push((0, n, 0));
+            return;
+        }
+        for (r, e) in self.active.iter().enumerate() {
+            let x0 = e.x_at(if e.y0 > top { e.y0 } else { top });
+            let x1 = e.x_at(if e.y1 < bottom { e.y1 } else { bottom });
+            if x0.is_nan() || x1.is_nan() {
+                // no order: one cluster
+                self.ext.clear();
+                break;
+            }
+            self.ext
+                .push(if x0 <= x1 { (x0, x1, r) } else { (x1, x0, r) });
+        }
+        if self.ext.len() != n {
+            self.grouped.extend(0..n);
+            let net = self
+                .active
+                .iter()
+                .filter(|e| e.y0 <= top)
+                .map(|e| e.dir)
+                .sum();
+            self.groups.push((0, n, net));
+            return;
+        }
+        self.ext.sort_unstable_by(|p, q| {
+            cmp(p.0, q.0)
+                .then_with(|| cmp(p.1, q.1))
+                .then_with(|| p.2.cmp(&q.2))
+        });
+        self.changes.clear();
+        for (pos, &(_, _, r)) in self.ext.iter().enumerate() {
+            let e = &self.active[r];
+            if e.y0 > top {
+                self.changes.push((e.y0, pos, e.dir));
+            }
+            if e.y1 < bottom {
+                self.changes.push((e.y1, pos, -e.dir));
+            }
+        }
+        self.changes
+            .sort_unstable_by(|p, q| cmp(p.0, q.0).then_with(|| p.1.cmp(&q.1)));
+        self.unbalanced.clear();
+        self.unbalanced.resize(n + 1, 0);
+        let mut q = 0;
+        while q < self.changes.len() {
+            let y = self.changes[q].0;
+            let mut sum = 0i64;
+            while q < self.changes.len() && self.changes[q].0 == y {
+                let pos = self.changes[q].1;
+                while q < self.changes.len() && self.changes[q].0 == y && self.changes[q].1 == pos {
+                    sum += self.changes[q].2;
+                    q += 1;
+                }
+                if sum != 0 {
+                    let next = if q < self.changes.len() && self.changes[q].0 == y {
+                        self.changes[q].1
+                    } else {
+                        n
+                    };
+                    self.unbalanced[pos] += 1;
+                    self.unbalanced[next] -= 1;
+                }
+            }
+        }
+        let mut start = 0;
+        let mut reach = self.ext[0].1;
+        let mut marked = 0i64;
+        for pos in 0..n {
+            let (x0, x1, _) = self.ext[pos];
+            if pos > 0 && x0 > reach && marked == 0 {
+                self.close_group(start, pos, top);
+                start = pos;
+            }
+            if x1 > reach {
+                reach = x1;
+            }
+            marked += self.unbalanced[pos];
+        }
+        self.close_group(start, n, top);
+    }
+
+    /// The cluster of the edges at x-order positions [p0, p1).
+    fn close_group(&mut self, p0: usize, p1: usize, top: f64) {
+        let g0 = self.grouped.len();
+        self.grouped
+            .extend(self.ext[p0..p1].iter().map(|&(_, _, r)| r));
+        self.grouped[g0..].sort_unstable();
+        let net = self.grouped[g0..]
+            .iter()
+            .map(|&r| &self.active[r])
+            .filter(|e| e.y0 <= top)
+            .map(|e| e.dir)
+            .sum();
+        self.groups.push((g0, self.grouped.len(), net));
+    }
+
+    /// Fill one cluster of a row (`grouped[g0..g1]`), entered with `winding`.
+    #[allow(clippy::too_many_arguments)]
+    fn row_part<K: Kernels + ?Sized>(
+        &mut self,
+        k: &K,
+        top: f64,
+        bottom: f64,
+        g0: usize,
+        g1: usize,
+        winding: i64,
+        evenodd: bool,
+        w: usize,
+    ) {
+        self.cuts.clear();
+        self.cuts.push(top);
+        self.cuts.push(bottom);
+        for &r in &self.grouped[g0..g1] {
+            let e = &self.active[r];
+            if e.y0 > top {
+                self.cuts.push(e.y0);
+            }
+            if e.y1 < bottom {
+                self.cuts.push(e.y1);
+            }
+        }
+        self.cuts.sort_by(|a, b| cmp(*a, *b));
+        self.cuts.dedup_by(|a, b| a == b);
+        // The sub-band (a, b) holds the cluster's edges with y0 <= a and
+        // y1 >= b (the reference filters the cluster per sub-band).
+        // Sweeping the cuts upward, an edge joins at its y0 and leaves
+        // once b passes its y1, so membership is kept incrementally:
+        // O(n log n) per cluster instead of O(cuts * edges). Members stay
+        // sorted by active index, the order the reference's filter keeps.
+        let n_grp = g1 - g0;
+        self.by_start.clear();
+        self.by_start.extend_from_slice(&self.grouped[g0..g1]);
+        self.by_end.clear();
+        self.by_end.extend_from_slice(&self.grouped[g0..g1]);
+        let act = &self.active;
+        self.by_start.sort_by(|&p, &q| cmp(act[p].y0, act[q].y0));
+        self.by_end.sort_by(|&p, &q| cmp(act[p].y1, act[q].y1));
+        self.members.clear();
+        let (mut si, mut ei) = (0, 0);
+        for c in 0..self.cuts.len() - 1 {
+            let (a, b) = (self.cuts[c], self.cuts[c + 1]);
+            while si < n_grp && self.active[self.by_start[si]].y0 <= a {
+                let idx = self.by_start[si];
+                if let Err(pos) = self.members.binary_search(&idx) {
+                    self.members.insert(pos, idx);
+                }
+                si += 1;
+            }
+            while ei < n_grp && self.active[self.by_end[ei]].y1 < b {
+                if let Ok(pos) = self.members.binary_search(&self.by_end[ei]) {
+                    self.members.remove(pos);
+                }
+                ei += 1;
+            }
+            if !self.members.is_empty() {
+                self.sub_band(k, a, b, winding, evenodd, w);
+            }
         }
     }
 
@@ -321,7 +483,7 @@ impl PolyScratch {
             self.xcache[k] = xb;
             self.pieces.push((xa, xb, k, e.dir));
         }
-        self.walk_pieces(kern, a, b, evenodd, width);
+        self.walk_pieces(kern, a, b, 0, evenodd, width);
     }
 
     fn sub_band<K: Kernels + ?Sized>(
@@ -329,6 +491,7 @@ impl PolyScratch {
         kern: &K,
         a: f64,
         b: f64,
+        winding: i64,
         evenodd: bool,
         width: usize,
     ) {
@@ -339,15 +502,16 @@ impl PolyScratch {
             let xb = clamp(e.xa + e.dx * ((b - e.ya) / e.dy), e.x_max);
             self.pieces.push((xa, xb, k, e.dir));
         }
-        self.walk_pieces(kern, a, b, evenodd, width);
+        self.walk_pieces(kern, a, b, winding, evenodd, width);
     }
 
-    /// Sort the sub-band's pieces and add their areas.
+    /// Sort the sub-band's pieces and add their areas (`winding` enters from the left).
     fn walk_pieces<K: Kernels + ?Sized>(
         &mut self,
         kern: &K,
         a: f64,
         b: f64,
+        winding: i64,
         evenodd: bool,
         width: usize,
     ) {
@@ -360,11 +524,15 @@ impl PolyScratch {
         // cur.0 >= prev.0, the two orders differ exactly when cur.1 < prev.1.
         let crossing = self.pieces.windows(2).any(|w| w[1].1 < w[0].1);
         if crossing {
-            self.crossing_band(kern, a, b, evenodd, width);
+            self.crossing_band(kern, a, b, winding, evenodd, width);
         } else {
             let h = b - a;
-            let mut winding = 0i64;
-            let mut inside = false;
+            let mut winding = winding;
+            let mut inside = if evenodd {
+                winding & 1 == 1
+            } else {
+                winding != 0
+            };
             for idx in 0..self.pieces.len() {
                 let (xa, xb, _, d) = self.pieces[idx];
                 winding += d;
@@ -386,6 +554,7 @@ impl PolyScratch {
         kern: &K,
         a: f64,
         b: f64,
+        winding: i64,
         evenodd: bool,
         width: usize,
     ) {
@@ -420,7 +589,7 @@ impl PolyScratch {
                 .then_with(|| cmp(p.1, q.1))
                 .then_with(|| p.2.cmp(&q.2))
         });
-        let mut winding = 0i64;
+        let mut winding = winding;
         let mut ev = 0usize;
         for i in 0..n {
             let (xa, xb, k, d) = self.pieces[i];
