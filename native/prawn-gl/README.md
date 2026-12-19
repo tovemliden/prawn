@@ -85,9 +85,12 @@ the reference. On a GPU `gl` comes first; that has not been measured yet.
 
 ## How it renders
 
-The output is **byte-identical to the reference backend** on all 61
-conformance scenes (native and fallback ops, antialiased and not) and on
-random display lists; no `[gl]` tolerance overrides are needed. The
+The output is **byte-identical to the reference backend** for the same
+display list: on all 62 conformance scenes in fallback mode (antialiased
+and not) and on random display lists; with native ops too, except on text,
+where this backend gets the `Glyphs` fallback (below) and differs from the
+reference's native glyph masks by at most 1/255 in a few pixels. No `[gl]`
+tolerance overrides are needed. The
 shaders are ports of the reference's Python code, in double precision,
 doing the same float operations in the same order.
 
@@ -134,6 +137,15 @@ doing the same float operations in the same order.
 
 Native ops are `FillPolygons`, `Circles` and `Rects`; `Lines` and
 `Polylines` use the lowering's polygon fallback (as in the reference).
+`Glyphs` (text as glyph masks, DISPLAYLIST.md 4) is not native either: the
+lowering gives this backend the same glyphs as `FillPolygons` (the op's
+specified fallback). The reference and `prawn-rs` draw `Glyphs` natively,
+summing per-glyph masks; the fallback fills each label's glyphs as one
+polygon with float32 vertices, so on text this backend can differ from them
+by 1/255 in a few pixels (at most 33 bytes per conformance scene), exactly
+as their own forced fallback does. Native masks here would need the polygon
+compute shader on a per-mask canvas with the same float operations; that is
+left for later.
 
 ## Thread safety
 

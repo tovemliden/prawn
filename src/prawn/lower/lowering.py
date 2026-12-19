@@ -41,6 +41,7 @@ from prawn.limits import Limits
 from prawn.lower.budget import vertex_budget
 from prawn.lower.displaylist import Builder, DisplayList, DisplayListError, FillBatch, PaintColumn
 from prawn.lower.flatten import Subpath, ellipse, flatten_path, rect
+from prawn.lower.glyphmasks import MaskCache
 from prawn.lower.resolve import (
     ROOT,
     Resolved,
@@ -83,7 +84,9 @@ within the conformance tolerance (DESIGN.md 5.1, 9.2), and at the full
 in up to 8% of the pixels of a circle-heavy scene; at 0.025 px they agree
 within 2/255 almost everywhere, for twice the vertices."""
 
-ALL_OPS: frozenset[str] = frozenset({"FillPolygons", "Circles", "Lines", "Rects", "Polylines"})
+ALL_OPS: frozenset[str] = frozenset(
+    {"FillPolygons", "Circles", "Lines", "Rects", "Polylines", "Glyphs"}
+)
 """Every drawing op lowering can emit. ``FillPolygons`` is mandatory for backends;
 ``LayerBegin`` / ``LayerEnd`` are structural and always emitted when needed."""
 
@@ -101,6 +104,7 @@ def lower(
     *,
     supported_ops: frozenset[str] | set[str] = ALL_OPS,
     tolerance: float = 0.1,
+    glyph_masks: bool = True,
 ) -> DisplayList:
     """Lower a document to a display list for a backend that handles ``supported_ops``.
 
@@ -110,6 +114,10 @@ def lower(
     when the geometry cannot be encoded (coordinates beyond float32 range,
     more than 2^32 - 1 elements in a pool) or flattening and stroking would
     make more than ``Limits.max_lowered_vertices`` vertices.
+
+    ``glyph_masks=False`` lowers filled text exactly as its outline paths
+    (no 1/16 px snapping, no ``Glyphs`` op; DESIGN.md 4.6), for tests and
+    comparisons.
     """
     if not isinstance(document, Document):
         raise ValidationError(f"expected a Document, got {type(document).__name__}", "document")
@@ -135,13 +143,18 @@ def lower(
             ops = frozenset(supported_ops)
         except TypeError:
             raise ValidationError("expected a set of op names (strings)", "supported_ops") from None
+    if not isinstance(glyph_masks, bool):
+        raise ValidationError(f"expected a bool, got {type(glyph_masks).__name__}", "glyph_masks")
     if "FillPolygons" not in ops:
         raise ValidationError(
             "must include 'FillPolygons', which every backend supports", "supported_ops"
         )
     builder = Builder(float(document.width), float(document.height), document.background)
     with vertex_budget(Limits.current().max_lowered_vertices):
-        Lowerer(builder, ops, tol).run(document)
+        lowerer = Lowerer(builder, ops, tol, glyph_masks=glyph_masks)
+        lowerer.run(document)
+        if builder.awaits_glyph_table:
+            builder.set_glyph_table(lowerer.mask_cache.write(builder))
     return builder.finish()
 
 
@@ -244,11 +257,15 @@ def _paint(color: Color | None, per_item: bytes | None, k: float) -> _Paint:
 class Lowerer:
     """One lowering run. ``paint_path`` is the entry point for text lowering (see ``text``)."""
 
-    def __init__(self, builder: Builder, ops: frozenset[str], tolerance: float) -> None:
+    def __init__(
+        self, builder: Builder, ops: frozenset[str], tolerance: float, *, glyph_masks: bool = True
+    ) -> None:
         self.builder = builder
         self.ops = ops
         self.tolerance = tolerance
         self.text_cache = TextCache()  # glyph plans of this call (see ``text``)
+        self.glyph_masks = glyph_masks  # filled labels as glyph masks (``glyphmasks``)
+        self.mask_cache = MaskCache()
 
     def run(self, document: Document) -> None:
         # An explicit stack instead of recursion: nesting depth is bounded by

@@ -3,6 +3,7 @@
 import array
 import dataclasses
 from concurrent.futures import ThreadPoolExecutor
+from typing import cast
 
 from prawn._validate import describe
 from prawn.backends.reference import circle, rect, scanline
@@ -14,6 +15,7 @@ from prawn.lower.displaylist import (
     DisplayList,
     DisplayListError,
     FillPolygons,
+    Glyphs,
     LayerBegin,
     LayerEnd,
     Op,
@@ -24,7 +26,7 @@ from prawn.raster.image import Image
 
 __all__ = ["ReferenceBackend"]
 
-_NATIVE = frozenset({"FillPolygons", "Circles", "Rects"})
+_NATIVE = frozenset({"FillPolygons", "Circles", "Rects", "Glyphs"})
 _FALLBACK_ONLY = frozenset({"FillPolygons"})
 
 
@@ -60,7 +62,8 @@ class ReferenceBackend:
 
     @property
     def supported_ops(self) -> frozenset[str]:
-        """``FillPolygons``, ``Circles`` and ``Rects`` (only ``FillPolygons`` if not native_ops)."""
+        """``FillPolygons``, ``Circles``, ``Rects`` and ``Glyphs`` (only ``FillPolygons``
+        if not native_ops)."""
         return _NATIVE if self._native else _FALLBACK_ONLY
 
     def available(self) -> bool:
@@ -151,6 +154,7 @@ class _Job:
             rect.fill_rect(painter, 0.0, 0.0, self.width, self.height, antialias=aa)
         stack = [target]
         opacities: list[float] = []
+        masks: dict[tuple[object, ...], list[tuple[int, int, float]]] = {}  # this band's
         for op in self.ops:
             surface = stack[-1]
             if isinstance(op, FillPolygons):
@@ -166,6 +170,8 @@ class _Job:
                 _circles(surface, op, aa)
             elif isinstance(op, Rects):
                 _rects(surface, op, aa)
+            elif isinstance(op, Glyphs):
+                _glyphs(surface, op, aa, masks)
             elif isinstance(op, LayerBegin):
                 stack.append(surface.new_layer())
                 opacities.append(op.opacity)
@@ -206,3 +212,71 @@ def _rects(surface: Surface, op: Rects, aa: bool) -> None:
                 (x + hx, y + hy, x + w - hx, y + h - hy),
                 antialias=aa,
             )
+
+
+class _MaskSink:
+    """A span sink that records the nonzero coverage of a glyph mask, row-major."""
+
+    __slots__ = ("cells", "width", "y_hi", "y_lo")
+
+    def __init__(self, width: int, height: int) -> None:
+        self.width = width
+        self.y_lo = 0
+        self.y_hi = height
+        self.cells: list[tuple[int, int, float]] = []  # (column, row, coverage)
+
+    def span(self, y: int, x0: int, x1: int, coverage: float) -> None:
+        # The rasterizer passes coverage already clamped (> COVERAGE_EPS, snapped to 1).
+        self.cells.extend((x, y, coverage) for x in range(x0, x1))
+
+
+def _mask(op: Glyphs, k: int, start: tuple[int, int], sub: int, aa: bool) -> list:
+    """The mask of outline ``k`` at subpixel offset ``sub`` (DISPLAYLIST.md 4, "Glyphs")."""
+    fx = (sub & 15) / 16
+    fy = (sub >> 4) / 16
+    c, v = start
+    contours = []
+    for n in op.contour_counts[c : c + op.contours[k]]:
+        xy = cast(list[float], op.xy[2 * v : 2 * (v + n)].tolist())
+        xy[0::2] = [x + fx for x in xy[0::2]]
+        xy[1::2] = [y + fy for y in xy[1::2]]
+        contours.append(xy)
+        v += n
+    sink = _MaskSink(op.widths[k], op.heights[k])
+    rule = scanline.EVENODD if op.rule == "evenodd" else scanline.NONZERO
+    scanline.fill_polygon(sink, contours, rule, antialias=aa)
+    return sink.cells
+
+
+def _glyphs(surface: Surface, op: Glyphs, aa: bool, masks: dict[tuple[object, ...], list]) -> None:
+    """Each label: the clamped sum of its glyph masks, blended once."""
+    width, y_lo, y_hi = surface.width, surface.y_lo, surface.y_hi
+    starts: list[tuple[int, int]] | None = None
+    outline, x16s, y16s, widths, heights = op.outline, op.x16, op.y16, op.widths, op.heights
+    g = 0
+    for i, n in enumerate(op.label_glyphs):
+        first = g
+        g += n
+        rgba = op.colors.color(i)
+        if rgba is None or not rgba[3]:
+            continue
+        acc: dict[tuple[int, int], float] = {}
+        for j in range(first, g):
+            k, x16, y16 = outline[j], x16s[j], y16s[j]
+            gx, gy = x16 >> 4, y16 >> 4
+            if gy >= y_hi or gy + heights[k] <= y_lo or gx >= width or gx + widths[k] <= 0:
+                continue
+            sub = (x16 & 15) | (y16 & 15) << 4
+            key = (op.table, k, sub, op.rule)
+            cells = masks.get(key)
+            if cells is None:
+                if starts is None:
+                    starts = op.outline_starts()
+                cells = masks[key] = _mask(op, k, starts[k], sub, aa)
+            for cx, cy, cov in cells:
+                x, y = gx + cx, gy + cy
+                if 0 <= x < width and y_lo <= y < y_hi:
+                    acc[(x, y)] = acc.get((x, y), 0.0) + cov
+        painter = surface.painter(rgba)
+        for (x, y), cov in acc.items():
+            painter.span(y, x, x + 1, cov if cov < 1.0 else 1.0)

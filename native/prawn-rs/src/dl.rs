@@ -25,6 +25,12 @@ pub const OP_CIRCLES: u32 = 4;
 pub const OP_LINES: u32 = 5;
 pub const OP_RECTS: u32 = 6;
 pub const OP_POLYLINES: u32 = 7;
+pub const OP_GLYPHS: u32 = 8;
+
+/// Largest glyph mask side, in pixels (DISPLAYLIST.md 4, "Glyphs").
+pub const MAX_GLYPH_MASK: u32 = 256;
+/// Room every mask keeps right of and below its outline for the subpixel offset.
+pub const GLYPH_SLACK: f64 = 15.0 / 16.0;
 
 /// Exact record length in words (opcode and nwords included), by opcode.
 fn nwords(code: u32) -> Option<usize> {
@@ -36,6 +42,7 @@ fn nwords(code: u32) -> Option<usize> {
         OP_LINES => 13,
         OP_RECTS => 13,
         OP_POLYLINES => 14,
+        OP_GLYPHS => 15,
         _ => return None,
     })
 }
@@ -175,6 +182,54 @@ pub struct Polylines {
     pub uy: f64,
 }
 
+/// Labels of filled glyphs drawn from coverage masks (DISPLAYLIST.md 4, "Glyphs").
+#[derive(Debug, Clone)]
+pub struct Glyphs {
+    pub n_labels: usize,
+    pub colors: PaintColumn, // Shared or PerItem (checked)
+    pub evenodd: bool,
+    pub label_glyphs: Span, // u32, n_labels (sum: n_glyphs, checked)
+    pub n_glyphs: usize,
+    /// u32, 3 * n_glyphs: outline indices (each < n_outlines, checked), then
+    /// x16, then y16 (int32 bit patterns).
+    pub glyphs: Span,
+    pub n_outlines: usize,
+    /// u32, 3 * n_outlines: widths, heights (each in [1, MAX_GLYPH_MASK]),
+    /// contour counts (sum: the length of `contour_counts`).
+    pub outlines: Span,
+    pub contour_counts: Span, // u32 (sum: the vertices of `xy`)
+    pub xy: Span,             // f32, 2 * n_vertices, every vertex inside its mask
+    /// The outline table's record words (offsets and counts): ops with equal
+    /// tables share outlines, so their masks are shared too.
+    pub table: [u32; 6],
+}
+
+impl Glyphs {
+    #[inline]
+    pub fn outline(&self, u32s: &[u32], g: usize) -> usize {
+        u32s[self.glyphs.off + g] as usize
+    }
+    #[inline]
+    pub fn x16(&self, u32s: &[u32], g: usize) -> i32 {
+        u32s[self.glyphs.off + self.n_glyphs + g] as i32
+    }
+    #[inline]
+    pub fn y16(&self, u32s: &[u32], g: usize) -> i32 {
+        u32s[self.glyphs.off + 2 * self.n_glyphs + g] as i32
+    }
+    /// (width, height, contours) of outline `k`.
+    #[inline]
+    pub fn mask_size(&self, u32s: &[u32], k: usize) -> (usize, usize, usize) {
+        let t = self.outlines.off;
+        let n = self.n_outlines;
+        (
+            u32s[t + k] as usize,
+            u32s[t + n + k] as usize,
+            u32s[t + 2 * n + k] as usize,
+        )
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum Op {
     LayerBegin { opacity: f64 },
@@ -184,6 +239,7 @@ pub enum Op {
     Lines(Lines),
     Rects(Rects),
     Polylines(Polylines),
+    Glyphs(Glyphs),
 }
 
 impl Op {
@@ -196,6 +252,7 @@ impl Op {
             Op::Lines(_) => "Lines",
             Op::Rects(_) => "Rects",
             Op::Polylines(_) => "Polylines",
+            Op::Glyphs(_) => "Glyphs",
         }
     }
 }
@@ -434,6 +491,89 @@ impl Walker<'_> {
     fn sum_u32(&self, s: Span) -> u64 {
         s.of(self.u32s).iter().map(|&v| v as u64).sum()
     }
+
+    /// A Glyphs record, checked in the order of DISPLAYLIST.md 5.
+    fn glyphs(&self, a: &[u32], f32s: &[f32]) -> Result<Glyphs, DlError> {
+        let i = self.index;
+        let (n_labels, mode, rule) = (a[0] as u64, a[1], a[3]);
+        let n_glyphs = a[5] as u64;
+        let (n_outlines, n_contours, n_vertices) = (a[7] as u64, a[9] as u64, a[11] as u64);
+        if mode != 1 && mode != 2 {
+            return err(format!("op {i}: bad paint mode {mode}"));
+        }
+        let colors = self.paint(mode, a[2], n_labels)?;
+        if rule > 1 {
+            return err(format!("op {i}: bad fill rule {rule}"));
+        }
+        let label_glyphs = self.rng("u32", self.nu, a[4], n_labels)?;
+        if self.sum_u32(label_glyphs) != n_glyphs {
+            return err(format!(
+                "op {i}: label glyph counts do not sum to {n_glyphs}"
+            ));
+        }
+        let glyphs = self.rng("u32", self.nu, a[6], 3 * n_glyphs)?;
+        let ng = n_glyphs as usize;
+        if let Some(&bad) = glyphs.of(self.u32s)[..ng]
+            .iter()
+            .max()
+            .filter(|&&k| k as u64 >= n_outlines)
+        {
+            return err(format!(
+                "op {i}: glyph outline index {bad} out of range ({n_outlines})"
+            ));
+        }
+        let outlines = self.rng("u32", self.nu, a[8], 3 * n_outlines)?;
+        let no = n_outlines as usize;
+        let table = outlines.of(self.u32s);
+        if table[..2 * no]
+            .iter()
+            .any(|&v| !(1..=MAX_GLYPH_MASK).contains(&v))
+        {
+            return err(format!(
+                "op {i}: glyph mask size out of [1, {MAX_GLYPH_MASK}]"
+            ));
+        }
+        let contours = &table[2 * no..];
+        if contours.iter().map(|&v| v as u64).sum::<u64>() != n_contours {
+            return err(format!(
+                "op {i}: outline contour counts do not sum to {n_contours}"
+            ));
+        }
+        let contour_counts = self.rng("u32", self.nu, a[10], n_contours)?;
+        if self.sum_u32(contour_counts) != n_vertices {
+            return err(format!(
+                "op {i}: contour vertex counts do not sum to {n_vertices}"
+            ));
+        }
+        let xy = self.rng("f32", self.nf, a[12], 2 * n_vertices)?;
+        let (cc, pts) = (contour_counts.of(self.u32s), xy.of(f32s));
+        let (mut k, mut v) = (0usize, 0usize);
+        for o in 0..no {
+            let (w, h, nc) = (table[o] as f64, table[no + o] as f64, contours[o] as usize);
+            let nv: usize = cc[k..k + nc].iter().map(|&c| c as usize).sum();
+            k += nc;
+            for p in pts[2 * v..2 * (v + nv)].as_chunks::<2>().0 {
+                let (x, y) = (p[0] as f64, p[1] as f64);
+                if x < 0.0 || x + GLYPH_SLACK > w || y < 0.0 || y + GLYPH_SLACK > h {
+                    return err(format!("op {i}: glyph vertex outside its mask"));
+                }
+            }
+            v += nv;
+        }
+        Ok(Glyphs {
+            n_labels: n_labels as usize,
+            colors,
+            evenodd: rule == 1,
+            label_glyphs,
+            n_glyphs: ng,
+            glyphs,
+            n_outlines: no,
+            outlines,
+            contour_counts,
+            xy,
+            table: [a[8], a[7], a[10], a[9], a[12], a[11]],
+        })
+    }
 }
 
 fn walk(
@@ -575,6 +715,7 @@ fn walk(
                     stroke_wy: w.fparam(a[10], "stroke width y", 0.0, inf)?,
                 })
             }
+            OP_GLYPHS => Op::Glyphs(w.glyphs(a, f32s)?),
             _ => {
                 // OP_POLYLINES (nwords() knows no other code)
                 let n = a[0] as u64;

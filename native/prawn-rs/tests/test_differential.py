@@ -29,7 +29,9 @@ from prawn.backends.reference import ReferenceBackend
 from prawn.lower.displaylist import Builder, DisplayList, FillBatch, PaintColumn
 
 pytest.importorskip("prawn_rs")
-from prawn_rs import RustBackend, RustNeonBackend
+from prawn_rs import RustAvx2Backend, RustAvx512Backend, RustBackend, RustNeonBackend
+
+import strategies  # ty: ignore[import-not-found]  (tests/ is on the pytest path)
 
 F32_MAX = 3.4028234663852886e38
 
@@ -254,3 +256,27 @@ def test_raw_stroke_ops_render_without_error_and_band_invariantly(
     # premultiplied: no channel above alpha
     d = one.data
     assert all(max(d[i], d[i + 1], d[i + 2]) <= d[i + 3] for i in range(0, len(d), 4))
+
+
+@pytest.mark.parametrize(
+    "backend",
+    [
+        pytest.param(b, id=b.name)
+        for b in (RustBackend, RustAvx512Backend, RustAvx2Backend, RustNeonBackend)
+    ],
+)
+@settings(deadline=None, max_examples=EXAMPLES, suppress_health_check=[HealthCheck.too_slow])
+@given(strategies.glyph_display_lists(), st.booleans(), st.sampled_from([1, 3]))
+def test_glyphs_ops_render_byte_identically(
+    backend: type[RustBackend], case: tuple[DisplayList, int, int], antialias: bool, threads: int
+) -> None:
+    """Glyphs (DISPLAYLIST.md 4): the masks, their clamped sums per label,
+    shared tables, layers, clipping, both fill rules, on every kernel variant."""
+    if not backend().available():
+        pytest.skip(f"{backend.name} is not available here")
+    dl, width, height = case
+    ref = pw.Image(width, height)
+    out = ref.copy()
+    ReferenceBackend().render(dl, ref, antialias=antialias)
+    backend(threads=threads).render(dl, out, antialias=antialias)
+    assert out == ref

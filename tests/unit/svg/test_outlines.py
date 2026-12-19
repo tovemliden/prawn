@@ -39,7 +39,8 @@ def test_text_becomes_its_outline_path() -> None:
 
 def test_outlines_render_like_the_text() -> None:
     t = Text(10, 20, "Ag", size=14, style=Style(fill="green"))
-    assert lower(parse(to_svg(doc(t), text="outlines"))) == lower(doc(t))
+    exact = lower(doc(t), glyph_masks=False)  # the exact route: text as its outline path
+    assert lower(parse(to_svg(doc(t), text="outlines"))) == exact
 
 
 def test_text_batch_becomes_a_group_of_paths() -> None:

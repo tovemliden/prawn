@@ -22,7 +22,7 @@ import array
 import math
 import struct
 import sys
-from collections.abc import Buffer, Iterable, Iterator, Sequence
+from collections.abc import Buffer, Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from typing import ClassVar, Final, NamedTuple
 
@@ -33,6 +33,7 @@ __all__ = [
     "FORMAT_VERSION",
     "HEADER",
     "MAGIC",
+    "MAX_GLYPH_MASK",
     "MAX_LAYER_DEPTH",
     "OPCODES",
     "OP_NAMES",
@@ -42,6 +43,8 @@ __all__ = [
     "DisplayListError",
     "FillBatch",
     "FillPolygons",
+    "GlyphTable",
+    "Glyphs",
     "LayerBegin",
     "LayerEnd",
     "Lines",
@@ -61,6 +64,10 @@ if HEADER.size != 64:  # pragma: no cover - a layout bug
 
 FLAG_BACKGROUND: Final = 1
 MAX_LAYER_DEPTH: Final = 1024
+MAX_GLYPH_MASK: Final = 256
+"""The largest glyph mask width or height, in pixels (``Glyphs`` op)."""
+GLYPH_SLACK: Final = 15 / 16
+"""Room a glyph outline leaves in its mask for the largest subpixel offset."""
 _U32_LIMIT: Final = 1 << 32
 
 # opcodes and the exact op record length in words (including opcode and nwords)
@@ -71,6 +78,7 @@ OP_CIRCLES: Final = 4
 OP_LINES: Final = 5
 OP_RECTS: Final = 6
 OP_POLYLINES: Final = 7
+OP_GLYPHS: Final = 8
 
 _NWORDS: Final = {
     OP_LAYER_BEGIN: 3,
@@ -80,6 +88,7 @@ _NWORDS: Final = {
     OP_LINES: 13,
     OP_RECTS: 13,
     OP_POLYLINES: 14,
+    OP_GLYPHS: 15,
 }
 
 OPCODES: Final = {
@@ -90,6 +99,7 @@ OPCODES: Final = {
     "Lines": OP_LINES,
     "Rects": OP_RECTS,
     "Polylines": OP_POLYLINES,
+    "Glyphs": OP_GLYPHS,
 }
 OP_NAMES: Final = {v: k for k, v in OPCODES.items()}
 
@@ -303,7 +313,48 @@ class Polylines:
         return len(self.counts)
 
 
-type Op = LayerBegin | LayerEnd | FillPolygons | Circles | Lines | Rects | Polylines
+@dataclass(frozen=True, slots=True)
+class Glyphs:
+    """Labels of filled glyphs, drawn from cached coverage masks (DISPLAYLIST.md 4).
+
+    Label i paints the next ``label_glyphs[i]`` glyphs as one paint. Glyph
+    g uses outline ``outline[g]`` of this op's table, with its mask's
+    top-left corner at (``x16[g]``, ``y16[g]``) / 16 px. Outline k is a
+    ``widths[k]`` x ``heights[k]`` mask holding ``contours[k]`` contours.
+    ``table`` identifies the outline table by its pool ranges: ops with the
+    same ``table`` share outlines, so masks can be cached across them.
+    """
+
+    name: ClassVar[str] = "Glyphs"
+    colors: PaintColumn
+    rule: str
+    label_glyphs: memoryview
+    outline: memoryview
+    x16: memoryview
+    y16: memoryview
+    widths: memoryview
+    heights: memoryview
+    contours: memoryview
+    contour_counts: memoryview
+    xy: memoryview
+    table: tuple[int, int, int, int, int, int]
+
+    def __len__(self) -> int:
+        return len(self.label_glyphs)
+
+    def outline_starts(self) -> list[tuple[int, int]]:
+        """(index of the first contour, index of the first vertex) of every outline."""
+        out: list[tuple[int, int]] = []
+        counts = self.contour_counts
+        k = v = 0
+        for n in self.contours:
+            out.append((k, v))
+            v += sum(counts[k : k + n])
+            k += n
+        return out
+
+
+type Op = LayerBegin | LayerEnd | FillPolygons | Circles | Lines | Rects | Polylines | Glyphs
 
 
 # --- the display list ---
@@ -598,6 +649,8 @@ class DisplayList:
                     fparam(wx, "stroke width x", 0.0),
                     fparam(wy, "stroke width y", 0.0),
                 )
+            elif code == OP_GLYPHS:
+                op = self._glyphs(a, len(out), fv, uv, nf, nu, rng, paint, enum)
             else:  # OP_POLYLINES
                 n, c_off, n_vertices, xy_off, sm, so, sw, cap, join, ml, ux, uy = a
                 counts = uv[rng("u32", nu, c_off, n)]
@@ -623,8 +676,94 @@ class DisplayList:
             raise DisplayListError(f"header says {self.n_ops} ops, found {len(out)}")
         return out
 
+    @staticmethod
+    def _glyphs(
+        a: Sequence[int],
+        index: int,
+        fv: memoryview,
+        uv: memoryview,
+        nf: int,
+        nu: int,
+        rng: Callable[[str, int, int, int], slice],
+        paint: Callable[[int, int, int], PaintColumn],
+        enum: Callable[[int, tuple[str, ...], str], str],
+    ) -> Glyphs:
+        """Validate and decode a Glyphs record (DISPLAYLIST.md 5, in its order)."""
+        n_labels, mode, c_off, rule, lg_off, n_glyphs, g_off = a[:7]
+        n_outlines, o_off, n_contours, cc_off, n_vertices, xy_off = a[7:]
+        if mode not in (PAINT_SHARED, PAINT_PER_ITEM):
+            raise DisplayListError(f"op {index}: bad paint mode {mode}")
+        colors = paint(mode, c_off, n_labels)
+        rule_name = enum(rule, RULES, "fill rule")
+        label_glyphs = uv[rng("u32", nu, lg_off, n_labels)]
+        if sum(label_glyphs) != n_glyphs:
+            raise DisplayListError(f"op {index}: label glyph counts do not sum to {n_glyphs}")
+        glyphs = uv[rng("u32", nu, g_off, 3 * n_glyphs)]
+        outline = glyphs[:n_glyphs]
+        if n_glyphs and max(outline) >= n_outlines:
+            raise DisplayListError(
+                f"op {index}: glyph outline index {max(outline)} out of range ({n_outlines})"
+            )
+        table = uv[rng("u32", nu, o_off, 3 * n_outlines)]
+        widths = table[:n_outlines]
+        heights = table[n_outlines : 2 * n_outlines]
+        contours = table[2 * n_outlines :]
+        if n_outlines and not (
+            min(widths) >= 1
+            and max(widths) <= MAX_GLYPH_MASK
+            and min(heights) >= 1
+            and max(heights) <= MAX_GLYPH_MASK
+        ):
+            raise DisplayListError(f"op {index}: glyph mask size out of [1, {MAX_GLYPH_MASK}]")
+        if sum(contours) != n_contours:
+            raise DisplayListError(f"op {index}: outline contour counts do not sum to {n_contours}")
+        counts = uv[rng("u32", nu, cc_off, n_contours)]
+        if sum(counts) != n_vertices:
+            raise DisplayListError(f"op {index}: contour vertex counts do not sum to {n_vertices}")
+        xy = fv[rng("f32", nf, xy_off, 2 * n_vertices)]
+        k = v = 0
+        for w, h, nc in zip(widths, heights, contours, strict=True):
+            nv = sum(counts[k : k + nc])
+            k += nc
+            if nv:
+                xs = xy[2 * v : 2 * (v + nv) : 2]
+                ys = xy[2 * v + 1 : 2 * (v + nv) : 2]
+                if (
+                    min(xs) < 0.0
+                    or max(xs) + GLYPH_SLACK > w
+                    or min(ys) < 0.0
+                    or max(ys) + GLYPH_SLACK > h
+                ):
+                    raise DisplayListError(f"op {index}: glyph vertex outside its mask")
+            v += nv
+        return Glyphs(
+            colors,
+            rule_name,
+            label_glyphs,
+            outline,
+            glyphs[n_glyphs : 2 * n_glyphs].cast("B").cast("i"),
+            glyphs[2 * n_glyphs :].cast("B").cast("i"),
+            widths,
+            heights,
+            contours,
+            counts,
+            xy,
+            (o_off, n_outlines, cc_off, n_contours, xy_off, n_vertices),
+        )
+
 
 # --- building ---
+
+
+class GlyphTable(NamedTuple):
+    """Where a glyph outline table sits in the pools (``Builder.glyph_table``)."""
+
+    n_outlines: int
+    outlines: int
+    n_contours: int
+    contour_counts: int
+    n_vertices: int
+    xy: int
 
 
 class FillBatch:
@@ -690,6 +829,7 @@ class Builder:
         self._u8 = bytearray()
         self._n_ops = 0
         self._depth = 0
+        self._pending: list[int] = []  # ops words where Glyphs ops await their table
 
     # pool helpers: return the element offset of what was appended
     def _floats(self, values: Iterable[float] | array.array[float]) -> int:
@@ -867,10 +1007,81 @@ class Builder:
             _f32_bits(uy),
         )
 
+    def glyph_table(
+        self,
+        widths: array.array[int],
+        heights: array.array[int],
+        contours: array.array[int],
+        contour_counts: array.array[int],
+        xy: array.array[float],
+    ) -> GlyphTable:
+        """Append a glyph outline table (columns of ``Glyphs``) that ops can share."""
+        n = len(widths)
+        if len(heights) != n or len(contours) != n:
+            raise DisplayListError("glyph table columns differ in length")
+        off = len(self._u32)
+        self._u32.extend(widths)
+        self._u32.extend(heights)
+        self._u32.extend(contours)
+        return GlyphTable(
+            n,
+            off,
+            len(contour_counts),
+            self._u32s(contour_counts),
+            len(xy) // 2,
+            self._floats(xy),
+        )
+
+    def glyphs(
+        self,
+        table: GlyphTable | None,
+        colors: PaintColumn,
+        rule: int,
+        label_glyphs: array.array[int],
+        outline: array.array[int],
+        x16: array.array[int],
+        y16: array.array[int],
+    ) -> None:
+        """A Glyphs op: labels of glyphs (outline indices and 1/16 px positions).
+
+        With ``table=None`` the op refers to the table that ``set_glyph_table``
+        appends later (one table shared by every such op).
+        """
+        n = len(outline)
+        if len(x16) != n or len(y16) != n:
+            raise DisplayListError("glyph columns differ in length")
+        if colors.mode == PAINT_NONE:
+            raise DisplayListError("a Glyphs op needs a paint")
+        mode, c_off = self._paint(colors, len(label_glyphs))
+        lg_off = self._u32s(label_glyphs)
+        g_off = len(self._u32)
+        self._u32.extend(outline)
+        self._u32.frombytes(x16.tobytes())
+        self._u32.frombytes(y16.tobytes())
+        if table is None:
+            self._pending.append(len(self._ops) + 9)
+            table = GlyphTable(0, 0, 0, 0, 0, 0)
+        self._op(OP_GLYPHS, len(label_glyphs), mode, c_off, rule, lg_off, n, g_off, *table)
+
+    @property
+    def awaits_glyph_table(self) -> bool:
+        """True if some Glyphs op was added without a table."""
+        return bool(self._pending)
+
+    def set_glyph_table(self, table: GlyphTable) -> None:
+        """Point every Glyphs op added without a table at ``table``."""
+        if any(f >= _U32_LIMIT for f in table):
+            raise DisplayListError("display list too large: an offset or count exceeds 2^32 - 1")
+        for pos in self._pending:
+            self._ops[pos : pos + 6] = array.array("I", table)
+        self._pending.clear()
+
     def finish(self) -> DisplayList:
         """The finished display list; raises DisplayListError if it cannot be encoded."""
         if self._depth:
             raise DisplayListError(f"{self._depth} unclosed layer(s)")
+        if self._pending:
+            raise DisplayListError("Glyphs ops without an outline table")
         if not _all_finite(self._f32):
             raise DisplayListError(
                 "geometry does not fit float32 device space"

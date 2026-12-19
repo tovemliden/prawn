@@ -29,7 +29,13 @@ img = pw.render(doc, backend=RustAvx512Backend())
   rule (DESIGN.md 6) for blending and layers. The result is byte-identical
   to the reference on every conformance scene except three, which differ
   by at most 1/255 (below).
-* **Native ops:** `FillPolygons`, `Circles`, `Rects`, `Lines`, `Polylines`.
+* **Native ops:** `FillPolygons`, `Circles`, `Rects`, `Lines`, `Polylines`,
+  `Glyphs`. Glyph masks (DISPLAYLIST.md 4, "Glyphs") are filled by the same
+  polygon rasterizer on each mask's own canvas, once per render per
+  (outline table, outline, subpixel offset, fill rule), in parallel, and
+  cached up to 64 MiB (`glyphs::MASK_BUDGET`; masks past that are computed
+  where they are used); a band sums a label's masks in strips of at most
+  `glyphs::STRIP_VALUES` pixels. Byte-identical to the reference.
   Lines and polylines are stroked in device space into the same pieces the
   lowering's stroker makes in user space (quads, miter/bevel/round joins,
   butt/square/round caps, dots for zero-length paths; round pieces

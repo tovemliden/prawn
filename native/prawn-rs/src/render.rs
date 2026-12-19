@@ -12,6 +12,7 @@
 
 use crate::circle;
 use crate::dl::{DisplayList, DlError, Join, Op};
+use crate::glyphs::{self, GlyphPrep, GlyphScratch, Masks};
 use crate::kernels::{Kernels, Paint};
 use crate::rect;
 use crate::scanline::PolyScratch;
@@ -55,6 +56,7 @@ struct Item {
 enum Prepared {
     None,
     Items(Vec<Item>),
+    Glyphs(GlyphPrep),
 }
 
 fn y_bounds(xy: &[f32]) -> (f64, f64) {
@@ -68,10 +70,26 @@ fn y_bounds(xy: &[f32]) -> (f64, f64) {
     (lo, hi)
 }
 
-fn prepare(dl: &DisplayList, parallel: bool) -> Vec<Prepared> {
-    dl.ops
+/// Per op, what every band would otherwise repeat; and the render's glyph masks.
+fn prepare<K: Kernels>(
+    k: &K,
+    dl: &DisplayList,
+    width: usize,
+    height: usize,
+    aa: bool,
+    parallel: bool,
+) -> (Vec<Prepared>, Masks) {
+    let has_glyphs = dl.ops.iter().any(|op| matches!(op, Op::Glyphs(_)));
+    let (mut glyph_preps, masks) = if has_glyphs {
+        glyphs::prepare(k, dl, width, height, aa, parallel)
+    } else {
+        (Vec::new(), Masks::default())
+    };
+    let prep = dl
+        .ops
         .iter()
-        .map(|op| match op {
+        .enumerate()
+        .map(|(i, op)| match op {
             Op::FillPolygons(f) => {
                 let ic = f.item_contours.of(&dl.u32s);
                 let cc = f.contour_counts.of(&dl.u32s);
@@ -126,9 +144,14 @@ fn prepare(dl: &DisplayList, parallel: bool) -> Vec<Prepared> {
                 }
                 Prepared::Items(items)
             }
+            Op::Glyphs(_) => match glyph_preps[i].take() {
+                Some(g) => Prepared::Glyphs(g),
+                None => Prepared::None,
+            },
             _ => Prepared::None,
         })
-        .collect()
+        .collect();
+    (prep, masks)
 }
 
 #[derive(Clone, Copy)]
@@ -168,6 +191,7 @@ struct Layer {
 struct Band {
     poly: PolyScratch,
     pieces: Pieces,
+    glyphs: GlyphScratch,
 }
 
 impl Band {
@@ -175,6 +199,7 @@ impl Band {
         Band {
             poly: PolyScratch::new(),
             pieces: Pieces::default(),
+            glyphs: GlyphScratch::default(),
         }
     }
 }
@@ -284,13 +309,14 @@ fn render_into<K: Kernels>(
     let stride = 4 * width;
     if opts.threads == 1 {
         // On the calling thread only: one band, no rayon.
-        let prep = prepare(dl, false);
+        let (prep, masks) = prepare(k, dl, width, height, opts.antialias, false);
         let mut band = Band::new();
         let buf = init_band(target, init);
         run_band(
             k,
             dl,
             &prep,
+            &masks,
             buf,
             width,
             0,
@@ -310,12 +336,14 @@ fn render_into<K: Kernels>(
     // pool round trip costs more than the work.
     let parallel_prep = dl.ops.iter().any(|op| match op {
         Op::FillPolygons(f) => f.n_items >= PARALLEL_PREP_ITEMS,
+        Op::Glyphs(g) => g.n_glyphs >= PARALLEL_PREP_GLYPHS,
         _ => false,
     });
-    let prep = match (&pool, parallel_prep) {
-        (_, false) => prepare(dl, false),
-        (Some(p), true) => p.install(|| prepare(dl, true)),
-        (None, true) => prepare(dl, true),
+    let aa = opts.antialias;
+    let (prep, masks) = match (&pool, parallel_prep) {
+        (_, false) => prepare(k, dl, width, height, aa, false),
+        (Some(p), true) => p.install(|| prepare(k, dl, width, height, aa, true)),
+        (None, true) => prepare(k, dl, width, height, aa, true),
     };
     // A few bands per thread for balance; at least 8 rows each.
     let n_bands = (n_threads * 4).min(height.div_ceil(8)).max(1);
@@ -344,6 +372,7 @@ fn render_into<K: Kernels>(
                 k,
                 dl,
                 &prep,
+                &masks,
                 buf,
                 width,
                 lo,
@@ -372,6 +401,10 @@ fn render_into<K: Kernels>(
 /// `FillPolygons` ops with at least this many items get their item bounds
 /// computed in parallel.
 const PARALLEL_PREP_ITEMS: usize = 4096;
+
+/// `Glyphs` ops with at least this many glyphs get their masks computed in
+/// parallel.
+const PARALLEL_PREP_GLYPHS: usize = 64;
 
 /// A cached rayon pool per explicit thread count (None for 0 or 1, or if
 /// the threads cannot be started: then the global pool is used).
@@ -424,6 +457,7 @@ fn run_band<K: Kernels>(
     k: &K,
     dl: &DisplayList,
     prep: &[Prepared],
+    masks: &Masks,
     buf: &mut [u8],
     width: usize,
     lo: usize,
@@ -587,6 +621,32 @@ fn run_band<K: Kernels>(
                         let (cb, cbb) = current(buf, &mut base_bbox, &mut stack);
                         band.poly.fill(&mut geom.sink(k, cb, cbb, sc), k, false, aa);
                     }
+                }
+            }
+            Op::Glyphs(g) => {
+                let Prepared::Glyphs(gp) = pre else {
+                    continue;
+                };
+                for (i, lab) in gp.labels.iter().enumerate() {
+                    if lab.is_empty() || lab.y1 <= lo_i || lab.y0 >= hi_i {
+                        continue;
+                    }
+                    let Some(rgba) = g.colors.color(u8s, i) else {
+                        continue;
+                    };
+                    let (cb, cbb) = current(buf, &mut base_bbox, &mut stack);
+                    glyphs::draw_label(
+                        k,
+                        &mut geom.sink(k, cb, cbb, rgba),
+                        dl,
+                        g,
+                        gp,
+                        masks,
+                        lab,
+                        &mut band.poly,
+                        &mut band.glyphs,
+                        aa,
+                    );
                 }
             }
             Op::Polylines(p) => {
