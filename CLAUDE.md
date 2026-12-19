@@ -70,6 +70,10 @@ native/prawn-gl/tests`; `prawn_gl.probe()` says why it is unavailable;
 `rust-avx2`, `rust-neon`, `rust`, `gl` on a software renderer (llvmpipe),
 `reference`. CI for the native backends is `.github/workflows/native.yml`
 (separate from the core jobs).
+Performance regressions: `.github/workflows/bench.yml` times each push to
+`main` against its parent, paired on one runner (`bench/regress.py`; DESIGN.md
+9.4). Locally: `uv run python bench/regress.py --refs HEAD~1 HEAD` (builds
+both into venvs under `--workdir`; `--only CASE,...` for a subset).
 The macOS CI job builds `prawn-rs` for arm64; before pushing Rust changes,
 check that target compiles cleanly too:
 

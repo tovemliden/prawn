@@ -885,7 +885,8 @@ written, then accelerated ports.
 5. **API snapshot test** (§9.5).
 6. **Benchmarks.** Separate from tests, with fixed scenes (10³–10⁷ circles,
    lines and so on). Results are recorded per backend so regressions are
-   visible.
+   visible; CI catches slowdowns between commits by timing both, paired,
+   on one runner (§9.4, `bench/regress.py`).
 
 ### 9.2 Tolerance-based image comparison
 
@@ -969,6 +970,27 @@ These are declared as a development dependency group in `pyproject.toml`
   `LIBGL_ALWAYS_SOFTWARE=1` (llvmpipe), 3.14 and 3.14t: its own tests, the
   conformance suite and the properties; the job fails rather than skips if
   `gl` is not available.
+- Performance regressions: `.github/workflows/bench.yml`, on every push to
+  `main` (and by hand, with an optional base ref). Absolute timings on
+  shared runners vary by 20–40 % from run to run, so there is no stored
+  baseline: the job builds the pushed commit and its parent (each with
+  `prawn-rs`, in its own venv) and `bench/regress.py` times them **paired,
+  on the same runner**: one long-lived worker process per version, speaking
+  JSON lines over stdin/stdout, with the samples of each case interleaved
+  in ABBA/BAAB blocks so drift hits both alike, and the workers restarted
+  between passes. Cases go through `prawn.render` with `backend="auto"`
+  (at 1 thread and at the default count) and with `"reference"` on small
+  scenes, plus the `build` and `lower` stages alone. A case is a regression
+  when the paired ratio B/A (the median over blocks) is at least 1.10 *and*
+  a bootstrap over blocks gives at least 95 % confidence that B is slower,
+  and a confirmation run of 24 more blocks by a fresh pair of workers
+  (for cases flagged or leaning that way) shows the same on its own; the
+  job then fails (red, but not a required check). The table goes to
+  the job summary, the JSON to an artifact. Developers run the same check
+  locally with `--refs BASE HEAD` (or two interpreters). Same-interpreter
+  A/A runs show systematic per-process offsets of up to about 5 % in a few
+  cases (more on a loaded machine), which is why the threshold is not lower
+  and why a regression needs the confirmation run.
 
 ### 9.5 Freezing the API
 

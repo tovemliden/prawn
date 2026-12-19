@@ -174,6 +174,9 @@ lowering and rasterizing for every available backend at 10³ to 10⁶
 primitives, and writes `bench/results/latest.json`. The numbers for the
 reference backend on one machine are in
 [`bench/results/baseline.json`](bench/results/baseline.json).
+`uv run python bench/regress.py --refs main~1 main` checks two commits for
+a slowdown, timing them interleaved on this machine (CI runs it on every
+push to `main`; DESIGN.md §9.4).
 
 ## Development
 
