@@ -2,7 +2,10 @@
 
 ``lower(document)`` walks the model once, resolving style and transforms,
 and emits ops. Geometry is flattened and stroked in user space, then
-transformed to device space (see ``flatten`` and ``stroke``).
+transformed to device space (see ``flatten`` and ``stroke``). Long
+straight-segment polylines (polylines, polygons, ``Polylines`` batches,
+paths without curves) are simplified first, within the flattening share
+of the tolerance they do not need (see ``simplify``).
 
 Opacity (DESIGN.md 6): an opacity below 1 is *folded* into the colors of
 the only thing it applies to, or, when it applies to several overlapping
@@ -53,6 +56,15 @@ from prawn.lower.resolve import (
     similarity_scale,
     singular,
     user_tolerance,
+)
+from prawn.lower.simplify import (
+    MIN_VERTICES,
+    Simplifier,
+    fill_simplifier,
+    simplify_xy,
+    simplify_xy_columns,
+    sparse,
+    stroke_simplifier,
 )
 from prawn.lower.stroke import stroke_subpaths
 from prawn.lower.text import TextCache, lower_text
@@ -249,6 +261,7 @@ class Lowerer:
         self.ops = ops
         self.tolerance = tolerance
         self.text_cache = TextCache()  # glyph plans of this call (see ``text``)
+        self.simplifiers: dict[tuple[StrokeGeometry | None, float], Simplifier | None] = {}
 
     def run(self, document: Document) -> None:
         # An explicit stack instead of recursion: nesting depth is bounded by
@@ -391,18 +404,42 @@ class Lowerer:
             batch.add(stroke.shared, _NONZERO, self._stroke_contours(geometry, ctm, g, tol))
         self._emit(batch, a if layer else 1.0)
 
-    @staticmethod
-    def _fill_contours(geometry: Geometry, ctm: Affine, tol: float) -> list[list[float]]:
-        return [_device(ctm, s.xy) for s in geometry(tol, False)]
+    def _simplifier(self, g: StrokeGeometry | None, budget: float) -> Simplifier | None:
+        """The simplifier for a fill (``g`` None) or a stroke, made once per lowering call."""
+        key = (g, budget)
+        try:
+            return self.simplifiers[key]
+        except KeyError:
+            simp = fill_simplifier(budget) if g is None else stroke_simplifier(g, budget)
+            self.simplifiers[key] = simp
+            return simp
 
-    @staticmethod
+    def _fill_contours(self, geometry: Geometry, ctm: Affine, tol: float) -> list[list[float]]:
+        subs = geometry(tol, False)
+        if isinstance(geometry, _Straight):
+            # No flattening error: half the tolerance goes to simplification.
+            simp = self._simplifier(None, tol / 2.0)
+            if simp is not None:
+                return [_device(ctm, simplify_xy(s.xy, True, simp)) for s in subs]
+        return [_device(ctm, s.xy) for s in subs]
+
     def _stroke_contours(
-        geometry: Geometry, ctm: Affine, g: StrokeGeometry, tol: float
+        self, geometry: Geometry, ctm: Affine, g: StrokeGeometry, tol: float
     ) -> list[list[float]]:
         # Half the tolerance for flattening and half for the round pieces, so
         # the stroke outline is within the tolerance of the ideal one.
+        # Straight geometry has no flattening error: that half goes to
+        # simplification instead (``simplify``).
         half = tol / 2.0
-        return [_device(ctm, c) for c in stroke_subpaths(geometry(half, True), g, half)]
+        subs = geometry(half, True)
+        if isinstance(geometry, _Straight):
+            simp = self._simplifier(g, half)
+            if simp is not None:
+                subs = [
+                    Subpath(simplify_xy(s.xy, s.closed, simp), s.closed) if s.smooth is None else s
+                    for s in subs
+                ]
+        return [_device(ctm, c) for c in stroke_subpaths(subs, g, half)]
 
     def _emit(self, batch: FillBatch, layer_opacity: float) -> None:
         if not len(batch):
@@ -603,12 +640,17 @@ class Lowerer:
         native = "Polylines" in self.ops and s is not None and not fill.visible and not g.dash
         opened = self._layered(layer)
         if native and s is not None:
-            dx, dy = _columns(ctm, node.x, node.y)
+            px, py, pcounts = node.x, node.y, node.counts
+            if stroke.visible and max(pcounts) >= MIN_VERTICES:
+                simp = stroke_simplifier(g, user_tolerance(ctm, self.tolerance) / 2.0)
+                if simp is not None:
+                    px, py, pcounts = _simplify_polylines(px, py, pcounts, simp)
+            dx, dy = _columns(ctm, px, py)
             xy = array.array("f", bytes(8 * len(dx)))
             xy[0::2] = dx
             xy[1::2] = dy
             try:
-                counts = array.array("I", node.counts)
+                counts = array.array("I", pcounts)
             except OverflowError:
                 raise DisplayListError("a polyline has more than 2^32 - 1 vertices") from None
             h = math.hypot(ctm.a, ctm.b)
@@ -634,7 +676,7 @@ class Lowerer:
                         pts = [0.0] * (2 * k)
                         pts[0::2] = xs[start : start + k]
                         pts[1::2] = ys[start : start + k]
-                        yield i, _fixed([Subpath(pts, False)])
+                        yield i, _Straight([Subpath(pts, False)])
                     start += k
 
             self._fallback(n, shapes(), ctm, res, fill, stroke)
@@ -655,6 +697,83 @@ def _compose(ctm: Affine, t: Affine) -> Affine:
 def _fixed(subs: list[Subpath]) -> Geometry:
     """Geometry without curves: the same subpaths at any tolerance."""
     return lambda _tol, _stroke: subs
+
+
+class _Straight:
+    """Straight-segment geometry (polylines, polygons, paths without curves).
+
+    Like ``_fixed``, the same subpaths at any tolerance; lowering simplifies
+    them (``simplify``), since they have no flattening error. Rects and
+    lines are not marked: they have no vertices to drop.
+    """
+
+    __slots__ = ("subs",)
+
+    def __init__(self, subs: list[Subpath]) -> None:
+        self.subs = subs
+
+    def __call__(self, tol: float, stroke: bool, /) -> list[Subpath]:
+        return self.subs
+
+
+class _StraightPath(_Straight):
+    """A path with only straight commands, flattened on first use."""
+
+    __slots__ = ("commands", "coords")
+
+    def __init__(self, commands: str, coords: Sequence[float]) -> None:
+        super().__init__([])
+        self.commands = commands
+        self.coords = coords
+
+    def __call__(self, tol: float, stroke: bool, /) -> list[Subpath]:
+        if not self.subs:
+            self.subs = flatten_path(self.commands, self.coords, tol)
+        return self.subs
+
+
+_STRAIGHT_COMMANDS = frozenset("MLHVZ")
+
+
+def _simplify_polylines(
+    xs: Sequence[float], ys: Sequence[float], counts: Sequence[int], simp: Simplifier
+) -> tuple[Sequence[float], Sequence[float], Sequence[int]]:
+    """Simplify the long polylines of a batch (columns in user space).
+
+    Returns the inputs themselves when nothing changed. Every polyline keeps
+    its place (and at least two vertices if it had two), so per-item colors
+    stay aligned.
+    """
+    out_x: list[float] = []
+    out_y: list[float] = []
+    out_counts: list[int] | None = None  # set once a polyline changed
+    done = 0  # vertices of xs / ys already copied to out_x / out_y
+    start = 0
+    for i, k in enumerate(counts):
+        if k >= MIN_VERTICES and not sparse(xs[start : start + k], ys[start : start + k], simp):
+            res = simplify_xy_columns(
+                list(xs[start : start + k]), list(ys[start : start + k]), False, simp
+            )
+            if res is not None:
+                if out_counts is None:
+                    out_counts = list(counts[:i])
+                qx, qy = res
+                out_x += xs[done:start]
+                out_y += ys[done:start]
+                out_x += qx
+                out_y += qy
+                out_counts.append(len(qx))
+                start += k
+                done = start
+                continue
+        if out_counts is not None:
+            out_counts.append(k)
+        start += k
+    if out_counts is None:
+        return xs, ys, counts
+    out_x += xs[done:]
+    out_y += ys[done:]
+    return out_x, out_y, out_counts
 
 
 def _shape_geometry(node: Node) -> tuple[Geometry | None, bool]:
@@ -681,11 +800,13 @@ def _shape_geometry(node: Node) -> tuple[Geometry | None, bool]:
             if len(node.points) < 2:
                 return None, True
             xy = [v for p in node.points for v in (p.x, p.y)]
-            return _fixed([Subpath(xy, isinstance(node, Polygon))]), True
+            return _Straight([Subpath(xy, isinstance(node, Polygon))]), True
         case PathShape():
             if len(node.path) == 0:
                 return None, True
             commands, coords = node.path.commands, node.path.coords
+            if _STRAIGHT_COMMANDS.issuperset(commands):
+                return _StraightPath(commands, coords), True
             return (lambda t, _: flatten_path(commands, coords, t)), True
         case _:  # pragma: no cover - every node type is handled by the caller
             raise TypeError(f"cannot lower {type(node).__name__}")

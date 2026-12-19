@@ -659,6 +659,44 @@ backend-independent way:
    radius 3 px. Arcs and Bézier segments in paths, rounded-rect corners and
    glyph outlines are still inscribed (their endpoints are fixed): glyphs
    come out about 0.5% light.
+
+   **Simplify.** Straight-segment geometry has no flattening error, so its
+   flattening share of the tolerance goes to dropping vertices instead
+   (`prawn.lower.simplify`): polylines and polygons, `Polylines` batches
+   (native op and fallback alike) and paths with only `M L H V Z`, for fills
+   and for solid strokes. A vertex is dropped when the outline moves by less
+   than that share: half the tolerance, in user space with the budget
+   divided by the transform's largest singular value, like flattening. One
+   greedy pass keeps an anchor and extends a chord while every skipped point
+   stays within a corridor of it and ahead of the anchor, tracked as an
+   interval of admissible slopes, so the pass is linear, columnar (lists of
+   floats, no object per vertex) and deterministic. The result keeps the
+   endpoints (and a closed subpath's first vertex), is a subset of the
+   input and is within the corridor of it in Hausdorff distance, including
+   spikes and paths that double back. For fills the corridor is the whole
+   share. For strokes it is half of it, and the other half covers the
+   joins and caps: with miter and bevel joins the chord must stay within an
+   angle β = min(0.25, √(E / 5.6w)) of every segment it replaces (E the
+   share, w the width), corners that turn by more than 2β are kept with
+   both neighbours (their joins, miter limit included, are unchanged), and
+   near an open end with a butt or square cap the angle is the tighter
+   E / (2√2 w), since the cap turns with the chord; round joins need no
+   angle (a round-joined stroke is exactly the set of points within w/2 of
+   its centerline). The derivation is in the module docstring, and
+   property tests compare stroke outlines before and after for every join
+   and cap. Dashed strokes are not simplified (dash positions depend on
+   arc length), nor are curves (their vertices already spend the
+   flattening share), text, rects and lines. It pays off for densely
+   sampled smooth data and for collinear runs: five periods of a sine across
+   a 1024 px line chart keep about 500 vertices whatever the sample count,
+   and at 10^5 samples render about 45× faster end to end with
+   `rust-avx512` (4.6 s to 0.1 s), for about 1 µs of pure-Python lowering
+   per input vertex. Data whose consecutive points are not nearly collinear,
+   such as a random walk, keeps its vertices (it needs a rasterizer whose
+   cost does not grow with the square of the vertex count instead). To
+   keep the pass cheap where it cannot help, polylines with fewer than 64
+   vertices or an average segment longer than 20 times the tolerance (2 px
+   by default) are left as they are.
 3. **Stroke.** Strokes are expanded into fill polygons: joins, caps, dashes
    and miter limit. They are filled with nonzero. Stroking happens in user
    space and the outline is transformed afterwards, so stroke widths are
@@ -690,7 +728,7 @@ What one call may generate is bounded by `Limits.max_lowered_vertices`
 (default 10^8): every curve, arc, round join or cap and dash pattern is
 charged to a per-call budget before its vertices are made, and exceeding it
 raises `DisplayListError`. The specialized batch ops flatten nothing and are
-not charged.
+not charged. Simplification only removes vertices and is not charged.
 
 ### 5.1 Capability negotiation
 
