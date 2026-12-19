@@ -6,6 +6,7 @@ coordinates, shallow trees.
 """
 
 import array
+import math
 from collections.abc import Sequence
 
 from hypothesis import strategies as st
@@ -576,3 +577,72 @@ def glyph_display_lists(draw: st.DrawFn) -> tuple[object, int, int]:
     if layer:
         b.layer_end()
     return b.finish(), width, height
+
+
+# --- dense polylines (for polyline simplification) ---
+
+
+@st.composite
+def _dense_piece(draw: st.DrawFn, x0: float, y0: float) -> list[tuple[float, float]]:
+    """One piece of a dense polyline starting after (x0, y0): points only, not the start."""
+    kind = draw(st.sampled_from(["smooth", "collinear", "zigzag", "spike", "back", "jitter"]))
+    n = draw(st.integers(1, 40))
+    step = draw(st.floats(0.001, 2.0))
+    ang = draw(st.floats(-3.2, 3.2))
+    dx, dy = math.cos(ang), math.sin(ang)
+    nx, ny = -dy, dx
+    pts: list[tuple[float, float]] = []
+    if kind == "smooth":
+        amp = draw(st.floats(0.0, 20.0))
+        freq = draw(st.floats(0.0, 0.5))
+        phase = draw(st.floats(0.0, 6.3))
+        noise = draw(st.sampled_from([0.0, 0.0, 1e-4, 0.01]))
+        rng = draw(st.randoms(use_true_random=False))
+        base = amp * math.sin(phase)
+        for i in range(1, n + 1):
+            t = i * step
+            off = amp * math.sin(phase + freq * t) - base + rng.uniform(-noise, noise)
+            pts.append((x0 + dx * t + nx * off, y0 + dy * t + ny * off))
+    elif kind == "collinear":
+        rep = draw(st.booleans())
+        for i in range(1, n + 1):
+            p = (x0 + dx * i * step, y0 + dy * i * step)
+            pts.append(p)
+            if rep:
+                pts.append(p)
+    elif kind == "zigzag":
+        amp = draw(st.floats(0.0, 0.2))
+        for i in range(1, n + 1):
+            off = amp if i % 2 else -amp
+            pts.append((x0 + dx * i * step + nx * off, y0 + dy * i * step + ny * off))
+    elif kind == "spike":
+        h = draw(st.floats(-5.0, 5.0))
+        pts.append((x0 + dx * step + nx * h, y0 + dy * step + ny * h))
+        pts.append((x0 + 2 * dx * step, y0 + 2 * dy * step))
+    elif kind == "back":
+        k = draw(st.integers(1, n))
+        for i in range(1, n + 1):
+            t = (i if i <= k else 2 * k - i) * step
+            pts.append((x0 + dx * t, y0 + dy * t))
+    else:
+        rng = draw(st.randoms(use_true_random=False))
+        for _ in range(n):
+            x0 += rng.uniform(-step, step)
+            y0 += rng.uniform(-step, step)
+            pts.append((x0, y0))
+    return pts
+
+
+@st.composite
+def dense_polylines(draw: st.DrawFn, max_pieces: int = 6) -> tuple[list[float], list[float]]:
+    """x and y lists of a polyline made of dense pieces: smooth curves (with or
+    without noise), collinear runs (with repeated points), zigzags, spikes,
+    pieces that double back on themselves and random jitter."""
+    x = draw(st.floats(-100.0, 100.0))
+    y = draw(st.floats(-100.0, 100.0))
+    xs, ys = [x], [y]
+    for _ in range(draw(st.integers(1, max_pieces))):
+        for px, py in draw(_dense_piece(xs[-1], ys[-1])):
+            xs.append(px)
+            ys.append(py)
+    return xs, ys

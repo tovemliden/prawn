@@ -324,6 +324,22 @@ label's extent; the reference caches masks per band and op table.
   within the tolerance of the ideal one (half for flattening, half for
   round joins and caps). Joins inside a flattened curve are always round:
   the true path has no corner there.
+* Straight-segment geometry (polylines, polygons, `Polylines` batches,
+  paths without curves) has no flattening error; half the tolerance goes
+  to simplification instead (DESIGN.md 5, step 2), which drops vertices so
+  that the outline moves by at most that half. Fills: the whole half
+  (0.05 px) is the corridor around the boundary (fills of curves spend the
+  whole tolerance on flattening, so this is the stricter of the two).
+  Solid strokes: the stroke's flattening half, split into a quarter of the
+  tolerance (0.025 px) for the centerline corridor and a quarter for the
+  joins and caps whose directions change (miter and bevel joins at
+  vertices that turn by at most 2β and 4β, caps and segment pieces near
+  open butt or square ends); corners are kept with their neighbours, so
+  their joins are unchanged. The round pieces keep their half, so a
+  simplified stroke is within the tolerance of the original's ideal
+  outline. Dashed strokes, curves and text are not simplified. Lowered
+  vertex counts of long polylines are therefore not those of the input; the
+  op's vertices are a subset of it that keeps every polyline's endpoints.
 * One curve segment produces at most 65536 line segments, and arcs, round
   joins and round caps at most 65536 per full turn (so a smaller sweep
   gets proportionally fewer); past these caps the tolerance bound no longer
