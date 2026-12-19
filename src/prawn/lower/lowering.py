@@ -55,7 +55,7 @@ from prawn.lower.resolve import (
     user_tolerance,
 )
 from prawn.lower.stroke import stroke_subpaths
-from prawn.lower.text import lower_text
+from prawn.lower.text import TextCache, lower_text
 from prawn.model.batches import CircleBatch, LineBatch, PolylineBatch, RectBatch, TextBatch
 from prawn.model.nodes import (
     Circle,
@@ -248,6 +248,7 @@ class Lowerer:
         self.builder = builder
         self.ops = ops
         self.tolerance = tolerance
+        self.text_cache = TextCache()  # glyph plans of this call (see ``text``)
 
     def run(self, document: Document) -> None:
         # An explicit stack instead of recursion: nesting depth is bounded by

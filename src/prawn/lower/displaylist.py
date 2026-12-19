@@ -661,6 +661,21 @@ class FillBatch:
             self.rules.append(rule)
             self.item_contours.append(k)
 
+    def add_flat(self, rgba: bytes, rule: int, counts: Sequence[int], xy: Sequence[float]) -> None:
+        """Add one item from vertex counts (each >= 3) and the contours' concatenated xy.
+
+        The same as ``add`` with those contours; an item without contours is dropped.
+        """
+        if counts:
+            self.contour_counts.extend(counts)
+            try:  # struct converts a list to float32 three times faster than array.extend
+                self.xy.frombytes(struct.pack(f"{len(xy)}f", *xy))
+            except OverflowError:  # beyond float32: array stores inf, as add does
+                self.xy.extend(xy)
+            self.colors += rgba
+            self.rules.append(rule)
+            self.item_contours.append(len(counts))
+
 
 class Builder:
     """Appends ops to a display list under construction."""

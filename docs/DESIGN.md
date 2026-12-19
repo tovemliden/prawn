@@ -553,8 +553,16 @@ m = font.measure("Δt = 3.2 ms", size=14)  # width, ascent, descent, bbox
 - Thread safety: a `Font` is immutable; its caches are per-font dicts
   (single atomic reads and writes, benign duplicate work on a race) and a
   lock where one shared object must win or a shared count is updated (the
-  lazy layout tables, cached outlines and `Path`s, the default font, the
-  registry).
+  lazy layout tables, cached outlines and `Path`s, shaped strings, the
+  default font, the registry).
+- Caches for repeated text: shaped strings (glyph ids, pen positions and
+  the advance sum, for strings of at most 256 characters, up to 2^20
+  glyphs per font; the missing-glyph warning is still issued on every
+  use), and inside the layout tables each kerning lookup's result per
+  glyph pair (at most 2^16 pairs per lookup) and the GDEF class per glyph.
+  A memoized pair charges the shaping budget the probes it originally
+  cost, so a hostile font fails the same way whether the cache is warm or
+  cold.
 - Registry: `register(font, name=None)` (default name: `font.family`) and
   `get(name)`. Names match case-insensitively; `get` also takes a CSS-style
   list (`"'My Font', sans-serif"`) and returns the first registered entry.
@@ -579,6 +587,50 @@ fill and stroke paint of each label (the stroke geometry comes from the
 batch style), all labels go into one `FillPolygons` op, and the batch
 opacity is a layer when more than one label draws something (folded into
 the colors for one). Empty labels and labels of size 0 draw nothing.
+
+Filled text without a visible stroke (plot labels) takes a fast route
+whose display list is *byte-identical* to that definition
+(`prawn.lower.glyphs`). Flattening placed glyphs cannot be replaced by
+translating cached, flattened glyphs: `ox + v·s` and Bézier points
+computed from placed control points round differently from translated
+ones, and the segment count of a curve can sit exactly on a boundary
+(`n² = dd / 4tol`, common at round sizes), where it depends on the
+label's position. So what is cached, once per glyph, scale and
+tolerance, is every *decision* of flattening: the segment count and
+interior-point weights of each curve, which points are output, which
+contours `FillBatch` keeps and which closing vertices are dropped. A
+*plan* records how far those decisions are from flipping (in units of
+the placed curve flatness and point separation), and is used only where
+the rounding error of placed coordinates (bounded by `(M + scale)·2⁻⁴⁶`,
+`M` the largest coordinate magnitude) cannot reach that margin; other
+glyphs, glyphs with more than 4096 vertices and glyphs over the cache
+budget are flattened the general way, one glyph at a time (the same
+subpaths, since every glyph outline starts with `M`). Placing a planned
+glyph is then the same float arithmetic in the same order (`ox + v·s`,
+`a·x0 + b·x1 + c·x2`, the device transform) done by list comprehensions
+and one `itemgetter`, with no `Path` built and no per-segment loop.
+Plans and label layouts live in a cache owned by one `lower()` call (so
+no lock; at most 2^16 glyphs, 2^22 cached values and 2^16 layouts). A
+batch still shapes, checks (`max_path_segments`, finite coordinates) and
+places every label before flattening any, so warnings and errors come in
+the same order; the vertex budget is charged before vertices are made.
+Labels repeated within a call or across calls also skip shaping.
+
+Measured on the `texts` scene of `bench/run.py` (short numeric labels,
+9 px, 1024², 4-core Sapphire Rapids, best of 3 in paired alternation, ms;
+`auto` is `rust-avx512`). Before, a label cost about 320 µs to lower:
+`Path` validation 145, flattening 100, the device transform 35, placing
+outlines 25, shaping 13 and `FillBatch` 11.
+
+| n | lower before | lower after | raster (`auto`) | `render(auto)` before | after |
+|---:|---:|---:|---:|---:|---:|
+| 10³ | 317 | 24 | 16 | 327 | 36 |
+| 10⁴ | 3177 | 243 | 112 | 3304 | 373 |
+| 10⁵ | 35447 | 2866 | 1215 | 34940 | 3668 |
+
+The display lists of the benchmark and of 100 more text scenes (sizes
+0.3–333, every anchor and baseline, rotated and scaled) hash identically
+before and after.
 
 ### 4.7 Extension points (post-v1)
 
@@ -626,7 +678,13 @@ backend-independent way:
      several items, or a shape with both fill and stroke.
 
 `Text` and `TextBatch` become glyph-outline paths through `prawn.font`
-(§4.6) and follow the same route; a specialized `Glyphs` op is future work.
+(§4.6) and follow the same route (filled labels through cached glyph
+plans, with the same output). A specialized `Glyphs` op is future work:
+after the plans, lowering labels costs 1.5–2.4× rasterizing them with
+`rust-avx512` (§4.6), so a native op could make label-heavy scenes at
+most about 2.5–3.4× faster end to end, at the price of the op, its
+hostile-input checks and the same float64 placement arithmetic in every
+backend.
 
 What one call may generate is bounded by `Limits.max_lowered_vertices`
 (default 10^8): every curve, arc, round join or cap and dash pattern is
