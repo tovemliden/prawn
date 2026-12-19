@@ -32,7 +32,7 @@ __all__ = [
     "RustNeonBackend",
 ]
 
-_NATIVE_OPS = frozenset({"FillPolygons", "Circles", "Rects", "Lines", "Polylines"})
+_NATIVE_OPS = frozenset({"FillPolygons", "Circles", "Rects", "Lines", "Polylines", "Glyphs"})
 _FALLBACK_OPS = frozenset({"FillPolygons"})
 
 

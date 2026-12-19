@@ -5,6 +5,7 @@
 //! * [`kernels`]: the per-pixel kernels and their variants (`scalar`;
 //!   `avx512` for the `rust-avx512` backend, `avx2` for `rust-avx2` and
 //!   `neon` for `rust-neon`, same bytes; the experimental `amx`);
+//! * [`glyphs`]: the `Glyphs` op (glyph masks, cached per render);
 //! * [`scanline`], [`circle`], [`rect`], [`stroke`]: the rasterizers, ports
 //!   of the reference backend's (exact coverage, same float operations);
 //! * [`atan2`]: prawn's own arctangent (circle coverage), the reference's
@@ -18,6 +19,7 @@
 pub mod atan2;
 pub mod circle;
 pub mod dl;
+pub mod glyphs;
 pub mod kernels;
 pub mod rect;
 pub mod render;

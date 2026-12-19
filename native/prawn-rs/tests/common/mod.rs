@@ -53,6 +53,29 @@ impl Dl {
         let xy = self.f(&[1.0, 1.0, 9.0, 2.0, 4.0, 8.0]);
         self.op(&[3, 10, 1, c, r, ic, 1, cc, 3, xy])
     }
+    /// A Glyphs op (DISPLAYLIST.md 4): two outlines (a 2 x 2 square in a
+    /// 3 x 3 mask; a triangle in a 5 x 4 mask) and three labels: the square
+    /// twice, side by side; the triangle at a subpixel offset; both,
+    /// overlapping. Shared color unless `per_item`.
+    pub fn glyphs(&mut self, per_item: bool) -> &mut Dl {
+        let (mode, c) = if per_item {
+            (2, self.b(&[200, 0, 0, 255, 0, 0, 200, 128, 0, 120, 0, 255]))
+        } else {
+            (1, self.b(&[20, 40, 200, 255]))
+        };
+        let lg = self.u(&[2, 1, 2]);
+        let g = self.u(&[
+            0, 0, 1, 1, 0, // outlines
+            16, 48, 37, 130, 133, // x16
+            16, 16, 70, 150, 152, // y16
+        ]);
+        let o = self.u(&[3, 5, 3, 4, 1, 1]);
+        let cc = self.u(&[4, 3]);
+        let xy = self.f(&[
+            0.0, 0.0, 2.0, 0.0, 2.0, 2.0, 0.0, 2.0, 0.5, 0.25, 4.0, 1.0, 1.0, 3.0,
+        ]);
+        self.op(&[8, 15, 3, mode, c, 0, lg, 5, g, 2, o, 2, cc, 7, xy])
+    }
     pub fn bytes(&self) -> Vec<u8> {
         let mut out = Vec::new();
         out.extend_from_slice(b"PRAWNDL\0");

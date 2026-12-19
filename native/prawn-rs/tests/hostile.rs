@@ -267,6 +267,129 @@ fn layer_errors() {
     rejects(&d.bytes(), "deeper than 1024");
 }
 
+/// A list holding only `Dl::glyphs`, with op word `word` (counted from the
+/// opcode) set to `v`.
+fn glyphs_with(word: usize, v: u32) -> Vec<u8> {
+    let mut d = Dl::new(16.0, 16.0);
+    d.glyphs(false);
+    d.ops[word] = v;
+    d.bytes()
+}
+
+#[test]
+fn a_valid_glyphs_op_is_accepted() {
+    for per_item in [false, true] {
+        let mut d = Dl::new(16.0, 16.0);
+        d.glyphs(per_item);
+        let dl = DisplayList::from_bytes(&d.bytes()).unwrap();
+        assert_eq!(dl.ops[0].name(), "Glyphs");
+    }
+    // vertices exactly on the mask's limits are valid
+    let mut d = Dl::new(16.0, 16.0);
+    d.glyphs(false);
+    let xy = d.ops[14] as usize;
+    d.f32s[xy + 2] = 3.0 - 15.0 / 16.0;
+    d.f32s[xy + 5] = 3.0 - 15.0 / 16.0;
+    assert!(DisplayList::from_bytes(&d.bytes()).is_ok());
+}
+
+#[test]
+fn glyphs_errors() {
+    // the record's words: 8, 15, n_labels, mode, colors, rule, label_glyphs,
+    // n_glyphs, glyphs, n_outlines, outlines, n_contours, contour_counts,
+    // n_vertices, xy
+    rejects(&glyphs_with(1, 14), "needs 15 words");
+    rejects(&glyphs_with(3, 0), "bad paint mode 0");
+    rejects(&glyphs_with(3, 3), "bad paint mode 3");
+    rejects(&glyphs_with(4, 1000), "u8 range");
+    rejects(&glyphs_with(2, 1000), "u32 range");
+    rejects(&glyphs_with(5, 2), "bad fill rule 2");
+    rejects(&glyphs_with(6, 1000), "u32 range");
+    rejects(&glyphs_with(6, u32::MAX), "u32 range");
+    rejects(&glyphs_with(7, 4), "label glyph counts do not sum to 4");
+    rejects(&glyphs_with(8, 1000), "u32 range");
+    rejects(&glyphs_with(9, 1), "glyph outline index 1 out of range (1)");
+    rejects(&glyphs_with(10, 1000), "u32 range");
+    rejects(
+        &glyphs_with(11, 3),
+        "outline contour counts do not sum to 3",
+    );
+    rejects(&glyphs_with(12, 1000), "u32 range");
+    rejects(&glyphs_with(13, 8), "contour vertex counts do not sum to 8");
+    rejects(&glyphs_with(14, 1000), "f32 range");
+    // pool values: u32 / f32 value `i` of the range at op word `word`
+    let set_u = |word: usize, i: usize, v: u32| {
+        let mut d = Dl::new(16.0, 16.0);
+        d.glyphs(false);
+        let o = d.ops[word] as usize;
+        d.u32s[o + i] = v;
+        d.bytes()
+    };
+    let set_f = |i: usize, v: f32| {
+        let mut d = Dl::new(16.0, 16.0);
+        d.glyphs(false);
+        let o = d.ops[14] as usize;
+        d.f32s[o + i] = v;
+        d.bytes()
+    };
+    rejects(&set_u(6, 0, 3), "label glyph counts");
+    rejects(&set_u(6, 1, u32::MAX), "label glyph counts");
+    rejects(&set_u(8, 4, 2), "outline index 2");
+    rejects(&set_u(8, 4, u32::MAX), "out of range");
+    for (i, v) in [(0, 0), (1, 257), (2, 0), (3, u32::MAX)] {
+        rejects(&set_u(10, i, v), "glyph mask size");
+    }
+    rejects(&set_u(10, 4, 2), "contour counts do not sum");
+    rejects(&set_u(12, 0, 5), "vertex counts do not sum");
+    for (i, v) in [
+        (0, -0.001f32),
+        (2, 2.07),
+        (1, -1e-30),
+        (11, 3.07),
+        (12, 4.07),
+        (13, 3.5),
+    ] {
+        rejects(&set_f(i, v), "glyph vertex outside its mask");
+    }
+    // a vertex on the limit is fine, one float32 step past it is not
+    let limit = 3.0f32 - 15.0 / 16.0;
+    let past = f32::from_bits(limit.to_bits() + 1);
+    rejects(&set_f(2, past), "outside its mask");
+}
+
+#[test]
+fn glyphs_counts_use_64_bit_arithmetic() {
+    // 3 * n_glyphs and 3 * n_outlines past 2^32
+    rejects(&glyphs_with(7, 0x5555_5556), "label glyph counts");
+    let mut d = Dl::new(16.0, 16.0);
+    d.glyphs(false);
+    d.ops[2] = 0;
+    d.ops[7] = 0;
+    d.ops[9] = 0x5555_5556;
+    rejects(&d.bytes(), "u32 range");
+    // empty ops are valid
+    let mut d = Dl::new(16.0, 16.0);
+    d.op(&[
+        8,
+        15,
+        0,
+        1,
+        d.u8s.len() as u32,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+    ]);
+    d.b(&[1, 2, 3, 4]);
+    assert!(DisplayList::from_bytes(&d.bytes()).is_ok());
+}
+
 fn rich() -> Vec<u8> {
     let one = 1.0f32.to_bits();
     let mut d = Dl::new(24.0, 20.0);
@@ -329,6 +452,7 @@ fn rich() -> Vec<u8> {
         one,
         0,
     ]);
+    d.glyphs(true);
     d.bytes()
 }
 

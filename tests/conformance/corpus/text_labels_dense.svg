@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="160" viewBox="0 0 256 160">
+  <!-- Dense small labels at subpixel positions (glyph masks, DISPLAYLIST.md 4 "Glyphs"): per-label colors, overlapping labels, kerned pairs whose glyphs overlap (exact route), rotated and scaled batches, a translucent batch. -->
+  <rect data-prawn-background="true" x="0" y="0" width="256" height="160" fill="#ffffff"/>
+  <g data-prawn-batch="text" font-family="sans-serif">
+    <text x="139.088" y="86.934" font-size="11" fill="#8c564b">fig</text>
+    <text x="32.496" y="64.206" font-size="7.5" fill="#d62728">x=4</text>
+    <text x="110.762" y="48.939" font-size="10.25" fill="#ff7f0e">x=4</text>
+    <text x="227.708" y="23.471" font-size="13" fill="#000">Tokyo</text>
+    <text x="50.767" y="83.006" font-size="8" fill="#8c564b">Ωμ</text>
+    <text x="23.141" y="51.704" font-size="13" fill="#17becfcc">1e-3</text>
+    <text x="165.295" y="86.107" font-size="13" fill="#1f77b4">WAVE</text>
+    <text x="234.901" y="59.097" font-size="6" fill="#d62728">WAVE</text>
+    <text x="103.342" y="58.175" font-size="9" fill="#ff7f0e">Tokyo</text>
+    <text x="146.428" y="35.784" font-size="10.25" fill="#8c564b">12:30</text>
+    <text x="216.825" y="6.823" font-size="10.25" fill="#ff7f0e">1e-3</text>
+    <text x="165.96" y="86.337" font-size="6" fill="#1f77b4">-7.5</text>
+    <text x="142.425" y="72.367" font-size="9" fill="#d62728">0.25</text>
+    <text x="110.182" y="44.025" font-size="9" fill="#2ca02c">To</text>
+    <text x="61.981" y="31.744" font-size="11" fill="#17becfcc">fig</text>
+    <text x="54.882" y="98.908" font-size="9" fill="#ff7f0e">To</text>
+    <text x="16.17" y="21.873" font-size="13" fill="#8c564b">Tokyo</text>
+    <text x="229.747" y="54.595" font-size="7.5" fill="#8c564b">fig</text>
+    <text x="37.263" y="67.196" font-size="10.25" fill="#17becfcc">Ωμ</text>
+    <text x="77.272" y="34.961" font-size="9" fill="#1f77b4">yay</text>
+    <text x="29.05" y="67.33" font-size="11" fill="#8c564b">Ωμ</text>
+    <text x="209.345" y="51.96" font-size="11" fill="#000">1e-3</text>
+    <text x="230.112" y="81.749" font-size="9" fill="#8c564b">To</text>
+    <text x="157.929" y="96.936" font-size="13" fill="#8c564b">AVA</text>
+    <text x="182.892" y="96.754" font-size="8" fill="#2ca02c">To</text>
+    <text x="4.092" y="32.789" font-size="10.25" fill="#8c564b">12:30</text>
+    <text x="193.247" y="83.885" font-size="6" fill="#9467bd">WAVE</text>
+    <text x="210.85" y="21.192" font-size="6" fill="#d62728">fig</text>
+    <text x="149.798" y="58.975" font-size="10.25" fill="#17becfcc">label</text>
+    <text x="121.771" y="25.365" font-size="13" fill="#9467bd">fig</text>
+    <text x="224.508" y="81.275" font-size="9" fill="#ff7f0e">yay</text>
+    <text x="155.749" y="46.546" font-size="6" fill="#d62728">Ωμ</text>
+    <text x="45.586" y="84.747" font-size="7.5" fill="#17becfcc">Tokyo</text>
+    <text x="30.794" y="15.748" font-size="9" fill="#17becfcc">fig</text>
+    <text x="196.423" y="70.194" font-size="7.5" fill="#8c564b">label</text>
+    <text x="125.448" y="33.648" font-size="7.5" fill="#17becfcc">Ωμ</text>
+    <text x="62.565" y="35.01" font-size="10.25" fill="#d62728">To</text>
+    <text x="116.629" y="91.137" font-size="6" fill="#8c564b">x=4</text>
+    <text x="87.086" y="45.145" font-size="6" fill="#1f77b4">yay</text>
+    <text x="3.609" y="82.068" font-size="7.5" fill="#9467bd">yay</text>
+    <text x="56.817" y="36.161" font-size="9" fill="#9467bd">label</text>
+    <text x="143.382" y="79.192" font-size="8" fill="#17becfcc">fig</text>
+    <text x="88.626" y="54.809" font-size="7.5" fill="#1f77b4">fig</text>
+    <text x="59.553" y="16.344" font-size="7.5" fill="#1f77b4">fig</text>
+    <text x="-1.478" y="60.264" font-size="8" fill="#2ca02c">yay</text>
+    <text x="79.17" y="94.968" font-size="8" fill="#9467bd">-7.5</text>
+    <text x="79.857" y="30.496" font-size="8" fill="#9467bd">1e-3</text>
+    <text x="233.619" y="29.617" font-size="10.25" fill="#2ca02c">fig</text>
+  </g>
+  <g data-prawn-batch="text" font-family="sans-serif" text-anchor="middle" fill="#333" opacity="0.6">
+    <text x="20.000" y="112.00" font-size="9">0</text>
+    <text x="43.370" y="112.31" font-size="9">0.125</text>
+    <text x="66.740" y="112.62" font-size="9">0.25</text>
+    <text x="90.110" y="112.00" font-size="9">0.375</text>
+    <text x="113.480" y="112.31" font-size="9">0.5</text>
+    <text x="136.850" y="112.62" font-size="9">0.625</text>
+    <text x="160.220" y="112.00" font-size="9">0.75</text>
+    <text x="183.590" y="112.31" font-size="9">0.875</text>
+    <text x="206.960" y="112.62" font-size="9">1</text>
+    <text x="230.330" y="112.00" font-size="9">1.125</text>
+  </g>
+  <g transform="translate(40 150) rotate(-20)">
+    <g data-prawn-batch="text" font-family="sans-serif" fill="#036">
+      <text x="0.00" y="0.00" font-size="10">tick 0</text>
+      <text x="31.30" y="0.40" font-size="10">tick 1</text>
+      <text x="62.60" y="0.00" font-size="10">tick 2</text>
+      <text x="93.90" y="0.40" font-size="10">tick 3</text>
+      <text x="125.20" y="0.00" font-size="10">tick 4</text>
+      <text x="156.50" y="0.40" font-size="10">tick 5</text>
+    </g>
+  </g>
+  <g transform="scale(1.6 0.8)">
+    <text x="120.3" y="190.6" font-size="12" fill="#600" fill-rule="evenodd">scaled</text>
+  </g>
+</svg>
