@@ -29,6 +29,10 @@ _CACHE_LIMIT = 65536  # entries per per-font cache (code points, bounding boxes)
 # so a hostile font whose glyphs each expand to 2^18 points cannot pin
 # gigabytes; glyphs beyond the budget are rebuilt on every use.
 _CACHE_SEGMENTS = 1 << 22
+# Shaped strings (``Font._run``) are cached per font up to this many glyphs in
+# total, for strings of at most _RUN_TEXT_LIMIT characters.
+_CACHE_RUN_GLYPHS = 1 << 20
+_RUN_TEXT_LIMIT = 256
 
 
 class MissingGlyphWarning(UserWarning):
@@ -78,6 +82,23 @@ def _check_size(size: object) -> float:
     return value
 
 
+class Run(NamedTuple):
+    """Internal: a shaped string, cached per font (``Font._run``).
+
+    Per glyph: the id, the pen position plus x offset and the y offset, in
+    font units, exactly as ``text_path`` places it; ``advance`` is the sum
+    of the advances (``sum`` of the shaped advances, the same value
+    ``text_path`` uses for the anchor). ``missing`` lists the characters
+    the font has no glyph for, warned about on every use.
+    """
+
+    glyphs: tuple[int, ...]
+    offsets: tuple[float, ...]
+    rises: tuple[float, ...]
+    advance: float
+    missing: tuple[str, ...]
+
+
 class Font:
     """A parsed, validated TrueType (``glyf``) or OpenType (``CFF``) font.
 
@@ -105,6 +126,8 @@ class Font:
         "_os2",
         "_outline_cache",
         "_path_cache",
+        "_run_cache",
+        "_run_glyphs",
         "_units_per_em",
     )
 
@@ -126,6 +149,8 @@ class Font:
     _os2: _sfnt.Os2 | None
     _outline_cache: dict[int, Outline]
     _path_cache: dict[int, Path]
+    _run_cache: dict[tuple[str, bool, bool], Run]
+    _run_glyphs: int
     _units_per_em: int
 
     def __new__(cls, *args: object, **kwargs: object) -> Never:
@@ -231,6 +256,8 @@ class Font:
         self._path_cache = {}
         self._bbox_cache = {}
         self._cached_segments = 0
+        self._run_cache = {}
+        self._run_glyphs = 0
         return self
 
     def __repr__(self) -> str:
@@ -410,9 +437,10 @@ class Font:
                     self._layout = layout
         return layout
 
-    def _shape(
+    def _shape_core(
         self, text: object, kerning: bool, ligatures: bool
-    ) -> tuple[list[int], list[int], list[float], list[float], list[float]]:
+    ) -> tuple[list[int], list[int], list[float], list[float], list[float], tuple[str, ...]]:
+        """Shape without warning; also returns the characters that have no glyph."""
         text = check_text(text, "text")
         glyphs: list[int] = []
         missing: dict[str, None] = {}
@@ -421,14 +449,6 @@ class Font:
             if gid == 0:
                 missing[ch] = None
             glyphs.append(gid)
-        if missing:
-            chars = ", ".join(f"{c!r} (U+{ord(c):04X})" for c in list(missing)[:20])
-            more = f" and {len(missing) - 20} more" if len(missing) > 20 else ""
-            warnings.warn(
-                f"font {self.family!r} has no glyph for {chars}{more}; drawn as .notdef",
-                MissingGlyphWarning,
-                stacklevel=3,
-            )
         clusters = list(range(len(glyphs)))
         layout = self._get_layout() if glyphs and (kerning or ligatures) else None
         work = shaping_work(len(glyphs), "layout")
@@ -440,7 +460,62 @@ class Font:
         y_off: list[float] = [0.0] * len(glyphs)
         if layout is not None and kerning:
             layout.kern(glyphs, x_adv, x_off, y_off, work)
+        return glyphs, clusters, x_adv, x_off, y_off, tuple(missing)
+
+    def _warn_missing(self, missing: tuple[str, ...], stacklevel: int) -> None:
+        chars = ", ".join(f"{c!r} (U+{ord(c):04X})" for c in missing[:20])
+        more = f" and {len(missing) - 20} more" if len(missing) > 20 else ""
+        warnings.warn(
+            f"font {self.family!r} has no glyph for {chars}{more}; drawn as .notdef",
+            MissingGlyphWarning,
+            stacklevel=stacklevel + 1,
+        )
+
+    def _shape(
+        self, text: object, kerning: bool, ligatures: bool
+    ) -> tuple[list[int], list[int], list[float], list[float], list[float]]:
+        glyphs, clusters, x_adv, x_off, y_off, missing = self._shape_core(text, kerning, ligatures)
+        if missing:
+            self._warn_missing(missing, 3)  # the caller of shape() / measure()
         return glyphs, clusters, x_adv, x_off, y_off
+
+    def _run(self, text: object, kerning: bool, ligatures: bool, stacklevel: int = 2) -> Run:
+        """``text`` shaped and placed along the baseline, from the per-font cache.
+
+        Warns about missing glyphs on every call (``stacklevel`` counts from
+        the caller of ``_run``). The cache is a dict read without a lock
+        (single atomic reads); entries are added under the font's lock while
+        the glyph budget lasts, and are immutable, so racing threads at worst
+        shape the same string twice and agree on the result.
+        """
+        key = (text, kerning, ligatures) if type(text) is str else None
+        run = self._run_cache.get(key) if key is not None else None
+        if run is None:
+            glyphs, _, x_adv, x_off, y_off, missing = self._shape_core(text, kerning, ligatures)
+            offsets: list[float] = []
+            pen = 0.0
+            for a, dx in zip(x_adv, x_off, strict=True):
+                offsets.append(pen + dx)
+                pen += a
+            run = Run(tuple(glyphs), tuple(offsets), tuple(y_off), sum(x_adv), missing)
+            if key is not None and len(key[0]) <= _RUN_TEXT_LIMIT:
+                with self._lock:
+                    if self._run_glyphs + len(glyphs) + 1 <= _CACHE_RUN_GLYPHS:
+                        self._run_glyphs += len(glyphs) + 1
+                        run = self._run_cache.setdefault(key, run)
+        if run.missing:
+            self._warn_missing(run.missing, stacklevel + 1)
+        return run
+
+    def _origin(
+        self, run: Run, size: float, x: float, y: float, anchor: TextAnchor, baseline: TextBaseline
+    ) -> tuple[float, float, float]:
+        """The scale ``size / units_per_em`` and the pen origin of ``run`` placed at (x, y)."""
+        s = size / self.units_per_em
+        if anchor is not TextAnchor.START:
+            x -= run.advance * s * (0.5 if anchor is TextAnchor.MIDDLE else 1.0)
+        y += self._baseline_shift(baseline) * s
+        return s, x, y
 
     def shape(
         self, text: str, size: float | None = None, *, kerning: bool = True, ligatures: bool = True
@@ -506,22 +581,24 @@ class Font:
         ``central``: halfway between them; ``middle``: half the x-height
         above the baseline; ``hanging``: 0.8 of the ascender).
         """
-        s = _check_size(size) / self.units_per_em
+        size = _check_size(size)
         with validating("text_path"):
             x0 = number(x, "x")
             y0 = number(y, "y")
             how = member(TextAnchor, anchor, "anchor")
             line = member(TextBaseline, baseline, "baseline")
-        glyphs, _clusters, x_adv, x_off, y_off = self._shape(text, kerning, ligatures)
-        if how is not TextAnchor.START:
-            x0 -= sum(x_adv) * s * (0.5 if how is TextAnchor.MIDDLE else 1.0)
-        y0 += self._baseline_shift(line) * s
+        run = self._run(text, kerning, ligatures)
+        s, x0, y0 = self._origin(run, size, x0, y0, how, line)
+        return self._place(run, s, x0, y0)
+
+    def _place(self, run: Run, s: float, x0: float, y0: float) -> Path:
+        """The outlines of ``run`` scaled by ``s`` with its pen origin at (x0, y0), as a Path."""
         # Check the size before building anything: a long text in a font
         # with heavy glyphs would otherwise allocate far past the limit.
         limit = Limits.current().max_path_segments
         outlines: list[Outline] = []
         total = 0
-        for g in glyphs:
+        for g in run.glyphs:
             outline = self._outline(g)
             total += len(outline)
             if total > limit:
@@ -530,16 +607,14 @@ class Font:
                 )
             outlines.append(outline)
         segments: list[tuple[str, *tuple[float, ...]]] = []
-        pen = 0.0
-        for outline, a, dx, dy in zip(outlines, x_adv, x_off, y_off, strict=True):
-            ox = x0 + (pen + dx) * s
+        for outline, pdx, dy in zip(outlines, run.offsets, run.rises, strict=True):
+            ox = x0 + pdx * s
             oy = y0 - dy * s
             for seg in outline:
                 cmd = seg[0]
                 coords = seg[1:]
                 mapped = [ox + v * s if k % 2 == 0 else oy - v * s for k, v in enumerate(coords)]
                 segments.append((cmd, *mapped))
-            pen += a
         return Path(segments)
 
 

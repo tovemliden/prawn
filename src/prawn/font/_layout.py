@@ -30,6 +30,7 @@ from prawn.font._binary import Buf, FontError
 INIT_BASE = 1 << 16
 SHAPE_BASE = 1 << 16
 SHAPE_PER_GLYPH = 128
+_PAIR_MEMO_LIMIT = 1 << 16  # memoized glyph pairs per kerning lookup
 
 SCRIPTS = ("DFLT", "dflt", "latn", "grek", "cyrl")
 
@@ -338,7 +339,14 @@ def _lookup(t: Buf, index: int, ext_type: int, work: Work) -> tuple[int, list[tu
 class Layout:
     """Kerning and ligatures of one font, parsed on first use."""
 
-    __slots__ = ("_glyph_class", "kern_lookups", "kern_pairs", "liga_lookups")
+    __slots__ = (
+        "_class_memo",
+        "_glyph_class",
+        "_pair_memos",
+        "kern_lookups",
+        "kern_pairs",
+        "liga_lookups",
+    )
 
     def __init__(
         self,
@@ -389,6 +397,12 @@ class Layout:
         self.kern_pairs: dict[int, int] = {}
         if kern is not None and not has_kern_feature:
             self.kern_pairs = _parse_kern(kern)
+        # Memos of pure lookups, shared by threads: single dict reads and
+        # writes of immutable values, so a race only repeats the same work.
+        self._class_memo: dict[int, int] = {}
+        self._pair_memos: list[dict[int, tuple[int, tuple[Value, Value] | None, bool]]] = [
+            {} for _ in self.kern_lookups
+        ]
 
     def _skipper(self, flag: int) -> Callable[[int], bool] | None:
         cd = self._glyph_class
@@ -396,7 +410,15 @@ class Layout:
         if cd is None or not mask:
             return None
         skipped = {c for bit, c in ((2, 1), (4, 2), (8, 3)) if mask & bit}
-        return lambda g: cd.get(g) in skipped
+        memo = self._class_memo
+
+        def skip(g: int) -> bool:
+            c = memo.get(g)
+            if c is None:
+                c = memo[g] = cd.get(g)  # at most one entry per glyph id
+            return c in skipped
+
+        return skip
 
     def ligate(self, glyphs: list[int], clusters: list[int], work: Work) -> None:
         """Apply standard ligatures in place (linear in the text length)."""
@@ -446,7 +468,7 @@ class Layout:
         """Apply pair kerning to the positions in place."""
         work.what = "GPOS"
         n = len(glyphs)
-        for flag, subtables in self.kern_lookups:
+        for (flag, subtables), memo in zip(self.kern_lookups, self._pair_memos, strict=True):
             skip = self._skipper(flag)
             i = 0
             while i < n:
@@ -459,20 +481,35 @@ class Layout:
                 if j >= n:
                     break
                 nxt = j
-                for st in subtables:
-                    work.spend()
-                    res = st.pair(glyphs[i], glyphs[j])
-                    if res is not None:
-                        (xp1, yp1, xa1), (xp2, yp2, xa2) = res
-                        x_off[i] += xp1
-                        y_off[i] += yp1
-                        x_adv[i] += xa1
-                        x_off[j] += xp2
-                        y_off[j] += yp2
-                        x_adv[j] += xa2
-                        if st.vf2:
-                            nxt = j + 1
-                        break
+                key = (glyphs[i] << 16) | glyphs[j]
+                hit = memo.get(key)
+                if hit is None:
+                    # The first time: probe the subtables, spending as we go.
+                    probes = 0
+                    found: tuple[Value, Value] | None = None
+                    second = False
+                    for st in subtables:
+                        work.spend()
+                        probes += 1
+                        found = st.pair(glyphs[i], glyphs[j])
+                        if found is not None:
+                            second = bool(st.vf2)
+                            break
+                    if len(memo) < _PAIR_MEMO_LIMIT:
+                        memo[key] = (probes, found, second)
+                else:  # spend what probing spent, so budgets fail alike
+                    probes, found, second = hit
+                    work.spend(probes)
+                if found is not None:
+                    (xp1, yp1, xa1), (xp2, yp2, xa2) = found
+                    x_off[i] += xp1
+                    y_off[i] += yp1
+                    x_adv[i] += xa1
+                    x_off[j] += xp2
+                    y_off[j] += yp2
+                    x_adv[j] += xa2
+                    if second:
+                        nxt = j + 1
                 i = nxt
         if self.kern_pairs:
             pairs = self.kern_pairs

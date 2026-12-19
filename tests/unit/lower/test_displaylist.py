@@ -311,3 +311,25 @@ def test_mutated_bytes_never_crash(data: st.DataObject) -> None:
             for _rgba, _rule, contours in op.items():
                 for c in contours:
                     assert len(c) % 2 == 0
+
+
+@settings(max_examples=200)
+@given(
+    contours=st.lists(
+        st.lists(
+            st.floats(allow_nan=False, allow_infinity=False, width=64), min_size=6, max_size=40
+        ).map(lambda v: v[: len(v) // 2 * 2]),
+        max_size=5,
+    ),
+    rule=st.sampled_from([0, 1]),
+)
+def test_fill_batch_add_flat_is_add(contours: list[list[float]], rule: int) -> None:
+    """``add_flat`` (vertex counts and one flat xy) stores what ``add`` stores,
+    float32 rounding and overflow to infinity included."""
+    a, b = FillBatch(), FillBatch()
+    a.add(b"\1\2\3\4", rule, contours)
+    flat = [v for c in contours for v in c]
+    b.add_flat(b"\1\2\3\4", rule, [len(c) // 2 for c in contours], flat)
+    for name in ("colors", "rules", "item_contours", "contour_counts"):
+        assert getattr(a, name) == getattr(b, name)
+    assert a.xy.tobytes() == b.xy.tobytes()
