@@ -33,9 +33,21 @@ img = pw.render(doc, backend=RustAvx512Backend())
   `Glyphs`. Glyph masks (DISPLAYLIST.md 4, "Glyphs") are filled by the same
   polygon rasterizer on each mask's own canvas, once per render per
   (outline table, outline, subpixel offset, fill rule), in parallel, and
-  cached up to 64 MiB (`glyphs::MASK_BUDGET`; masks past that are computed
-  where they are used); a band sums a label's masks in strips of at most
-  `glyphs::STRIP_VALUES` pixels. Byte-identical to the reference.
+  held up to 64 MiB per render (`glyphs::MASK_BUDGET`; masks past that are
+  computed where they are used); a band sums a label's masks in strips of
+  at most `glyphs::STRIP_VALUES` pixels. Byte-identical to the reference.
+  Masks are also kept **across renders** (`maskcache`): a process-wide
+  cache keyed by the mask's content (a hash, then a full comparison of the
+  mask size, contour counts, the float32 bits of every vertex, subpixel
+  offset, fill rule and antialiasing; never a table index or pointer), so
+  repeated renders of the same or similar text, from any display list,
+  reuse them. One mutex, taken twice per render (look up, then add what
+  was computed with the lock released); capped at 64 MiB
+  (`maskcache::CACHE_BUDGET`, charged for values, outline copies and
+  overhead), least recently used entries dropped first.
+  `_native.mask_cache_info()` gives (entries, bytes, cap),
+  `_native.set_mask_cache_budget(n)` changes the cap (0 turns it off) and
+  `_native.mask_cache_clear()` empties it; none of them can change output.
   Lines and polylines are stroked in device space into the same pieces the
   lowering's stroker makes in user space (quads, miter/bevel/round joins,
   butt/square/round caps, dots for zero-length paths; round pieces

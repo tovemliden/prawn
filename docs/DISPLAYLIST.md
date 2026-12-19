@@ -311,10 +311,15 @@ A validated display list can be rendered without further bounds checks.
 Rendering cost is not bounded by validation, though: backends should still
 clip geometry to the target and may cap the number of edges they process.
 For `Glyphs`, the memory a backend spends on masks must not grow with
-hostile input beyond the list's own size: `prawn-rs` caches at most 64 MiB
-of masks per render (masks past that are recomputed where they are used)
-and accumulates a label in strips of at most 2^16 pixels, whatever the
-label's extent; the reference caches masks per band and op table.
+hostile input beyond the list's own size: `prawn-rs` holds at most 64 MiB
+of masks per render (masks past that are recomputed where they are used),
+keeps masks across renders in a process-wide cache capped at 64 MiB (keyed
+by the outline's content, compared in full on a hit, never by a table index
+alone), and accumulates a label in strips of at most 2^16 pixels, whatever
+the label's extent; `gl` keeps at most 64 MiB of masks per render and sums
+labels in batches of at most 32 MiB of accumulators, splitting larger
+labels into row bands and glyph segments; the reference caches masks per
+band and op table.
 
 ## 6. Precision and limits
 

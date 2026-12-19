@@ -33,7 +33,7 @@ import math
 from dataclasses import replace
 from functools import partial
 from operator import add
-from typing import TYPE_CHECKING, Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
 from prawn.color import Color
 from prawn.errors import ValidationError
@@ -55,6 +55,7 @@ from prawn.lower.glyphs import (
     exact_glyph,
     plain_identity,
 )
+from prawn.lower.memo import TEXT
 from prawn.lower.resolve import Resolved, resolve, scale_alpha, user_tolerance
 from prawn.model.batches import TextBatch
 from prawn.model.nodes import Text
@@ -115,6 +116,20 @@ class TextCache:
         """
         info = self.runs.get((font, content))
         if info is None:
+            info = self._run_info(font, content, run)
+            if len(self.runs) < _MAX_LAYOUTS:
+                self.runs[(font, content)] = info
+        if info[0] > limit:
+            raise ValidationError(
+                f"text outlines have more than max_path_segments={limit} segments", "text"
+            )
+        return info
+
+    def _run_info(self, font: Font, content: str, run: Run) -> tuple[int, float]:
+        # also kept across calls (memo.TEXT): it depends on the font and string alone
+        key = ("run info", font, content)
+        info = TEXT.get(key)
+        if info is None:
             per = self.outlines.get(font)
             if per is None:
                 per = self.outlines[font] = ({}, {})
@@ -129,13 +144,8 @@ class TextCache:
             extent += max(map(abs, run.offsets), default=0.0)
             extent += max(map(abs, run.rises), default=0.0)
             info = (sum(map(sizes.__getitem__, glyphs)), extent)
-            if len(self.runs) < _MAX_LAYOUTS:
-                self.runs[(font, content)] = info
-        if info[0] > limit:
-            raise ValidationError(
-                f"text outlines have more than max_path_segments={limit} segments", "text"
-            )
-        return info
+            TEXT.put(key, info, 200 + len(content))
+        return cast(tuple[int, float], info)
 
     def _glyph(self, font: Font, gid: int, s: float, tol: float) -> _Glyph:
         outline = font._outline(gid)

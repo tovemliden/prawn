@@ -386,6 +386,27 @@ fn kernels() -> Vec<&'static str> {
         .collect()
 }
 
+/// mask_cache_info(): (entries, bytes, cap) of the process-wide glyph mask
+/// cache (`maskcache`; masks kept across renders).
+#[pyfunction]
+fn mask_cache_info() -> (usize, usize, usize) {
+    crate::maskcache::info()
+}
+
+/// mask_cache_clear(): drop every cached glyph mask.
+#[pyfunction]
+fn mask_cache_clear() {
+    crate::maskcache::clear()
+}
+
+/// set_mask_cache_budget(n): cap the glyph mask cache at `n` bytes (0 turns
+/// it off), evicting down to it; returns the previous cap. Process-wide; it
+/// cannot change the output.
+#[pyfunction]
+fn set_mask_cache_budget(n: usize) -> usize {
+    crate::maskcache::set_budget(n)
+}
+
 /// default_threads(): the number of threads `threads=0` uses.
 #[pyfunction]
 fn default_threads() -> usize {
@@ -416,6 +437,9 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(set_amx_min_cols, m)?)?;
     m.add_function(wrap_pyfunction!(unavailable_reason, m)?)?;
     m.add_function(wrap_pyfunction!(default_threads, m)?)?;
+    m.add_function(wrap_pyfunction!(mask_cache_info, m)?)?;
+    m.add_function(wrap_pyfunction!(mask_cache_clear, m)?)?;
+    m.add_function(wrap_pyfunction!(set_mask_cache_budget, m)?)?;
     m.add("FORMAT_VERSION", crate::dl::FORMAT_VERSION)?;
     Ok(())
 }

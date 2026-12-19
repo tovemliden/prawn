@@ -9,10 +9,13 @@
 //! paints the float64 sum of its glyphs' masks at each pixel, in glyph
 //! order starting from 0.0, clamped to 1, blended once.
 //!
-//! Masks are computed once per render ([`prepare`]), in parallel, for every
-//! distinct (outline table, outline, subpixel offset, fill rule) a glyph on
-//! the canvas uses, up to [`MASK_BUDGET`] bytes; beyond that a band
-//! computes the rest when it needs them, and drops them after use. Bands
+//! Masks are gathered once per render ([`prepare`]) for every distinct
+//! (outline table, outline, subpixel offset, fill rule) a glyph on the
+//! canvas uses, up to [`MASK_BUDGET`] bytes: taken from the cross-render
+//! cache ([`crate::maskcache`], keyed by the outline's content) where an
+//! earlier render left them, else computed in parallel and added to it.
+//! Beyond the budget a band computes the rest when it needs them, and drops
+//! them after use. Bands
 //! only read the cache, so it needs no locking. A band accumulates a label
 //! in strips of at most [`STRIP_VALUES`] pixels, so its memory is bounded
 //! whatever the label's extent.
@@ -20,11 +23,13 @@
 use crate::dl::{DisplayList, Glyphs};
 use crate::kernels::Kernels;
 use crate::kernels::scalar::{COVERAGE_EPS, snap};
+use crate::maskcache::{self, OutlineRef, Request};
 use crate::scanline::PolyScratch;
 use crate::surface::SpanSink;
 use rayon::prelude::*;
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
+use std::sync::Arc;
 
 /// Bytes of masks a render caches (float64 values).
 pub const MASK_BUDGET: usize = 64 << 20;
@@ -79,7 +84,7 @@ pub struct GlyphPrep {
 /// The masks of a render, and where each outline table's outlines start.
 #[derive(Debug, Default)]
 pub struct Masks {
-    pub masks: Vec<Mask>,
+    pub masks: Vec<Arc<Mask>>,
     /// Per distinct outline table: (first contour, first vertex) of every outline.
     pub starts: Vec<Vec<(usize, usize)>>,
 }
@@ -209,23 +214,83 @@ pub fn prepare<K: Kernels>(
         }
         preps.push(Some(prep));
     }
-    let compute = |poly: &mut PolyScratch, &(oi, o, sub): &Job| {
+    // the masks earlier renders left in the cross-render cache
+    let mut outlines: Index<(u32, u32)> = Index::default();
+    let mut refs: Vec<(OutlineRef<'_>, u64)> = Vec::new();
+    let requests: Vec<Request<'_>> = jobs
+        .iter()
+        .map(|&(oi, o, sub)| {
+            let crate::dl::Op::Glyphs(g) = &dl.ops[oi] else {
+                unreachable!("jobs name Glyphs ops")
+            };
+            let t = preps[oi].as_ref().map_or(0, |p| p.table);
+            let i = *outlines.entry((t as u32, o as u32)).or_insert_with(|| {
+                let r = outline_ref(dl, g, starts[t][o], o);
+                refs.push((r, r.hash()));
+                (refs.len() - 1) as u32
+            });
+            let (outline, outline_hash) = refs[i as usize];
+            Request {
+                outline,
+                outline_hash,
+                flags: maskcache::flags(sub, g.evenodd, aa),
+            }
+        })
+        .collect();
+    let mut found = maskcache::lookup(&requests);
+    let missing: Vec<usize> = (0..jobs.len()).filter(|&i| found[i].is_none()).collect();
+    let compute = |poly: &mut PolyScratch, &i: &usize| {
+        let (oi, o, sub) = jobs[i];
         let crate::dl::Op::Glyphs(g) = &dl.ops[oi] else {
             unreachable!("jobs name Glyphs ops")
         };
         let t = preps[oi].as_ref().map_or(0, |p| p.table);
-        mask(k, poly, dl, g, starts[t][o], o, sub, aa)
+        Arc::new(mask(k, poly, dl, g, starts[t][o], o, sub, aa))
     };
-    let masks = if parallel && jobs.len() >= PARALLEL_MASKS {
-        jobs.par_iter()
+    let computed: Vec<Arc<Mask>> = if parallel && missing.len() >= PARALLEL_MASKS {
+        missing
+            .par_iter()
             .with_min_len(PARALLEL_MASKS / 4)
             .map_init(PolyScratch::new, compute)
             .collect()
     } else {
         let mut poly = PolyScratch::new();
-        jobs.iter().map(|j| compute(&mut poly, j)).collect()
+        missing.iter().map(|i| compute(&mut poly, i)).collect()
     };
+    let added: Vec<(Request<'_>, Arc<Mask>)> = missing
+        .iter()
+        .zip(&computed)
+        .map(|(&i, m)| (requests[i], m.clone()))
+        .collect();
+    maskcache::insert(&added);
+    for (&i, m) in missing.iter().zip(computed) {
+        found[i] = Some(m);
+    }
+    let masks = found
+        .into_iter()
+        .map(|m| m.expect("every mask is found or computed"))
+        .collect();
     (preps, Masks { masks, starts })
+}
+
+/// Outline `o` of `op` (starting at `start`) as a cache key.
+fn outline_ref<'a>(
+    dl: &'a DisplayList,
+    op: &Glyphs,
+    start: (usize, usize),
+    o: usize,
+) -> OutlineRef<'a> {
+    let (w, h, nc) = op.mask_size(&dl.u32s, o);
+    let cc = op.contour_counts.of(&dl.u32s);
+    let (c0, v0) = start;
+    let counts = &cc[c0..c0 + nc];
+    let nv: usize = counts.iter().map(|&c| c as usize).sum();
+    OutlineRef {
+        w,
+        h,
+        counts,
+        xy: &op.xy.of(&dl.f32s)[2 * v0..2 * (v0 + nv)],
+    }
 }
 
 /// Receives a mask's coverage (raw), storing each value snapped.
@@ -381,7 +446,7 @@ pub fn draw_label<K: Kernels, S: SpanSink>(
                 mask_into(k, poly, dl, op, start, o, sub, aa, &mut scratch.tmp);
                 &scratch.tmp
             } else {
-                &masks.masks[mi as usize]
+                &*masks.masks[mi as usize]
             };
             let n = (q1 - q0) as usize;
             for y in r0..r1 {
