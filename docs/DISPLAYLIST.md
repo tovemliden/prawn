@@ -4,7 +4,9 @@ Status: **internal, versioned**. This is not public API (DESIGN.md 5.2). It
 is the contract between the lowering pass (`prawn.lower`, pure Python) and
 the backends (pure Python reference, Rust, GL). The Python implementation
 is `src/prawn/lower/displaylist.py`; keep the two in sync and bump
-`FORMAT_VERSION` on any incompatible change.
+`FORMAT_VERSION` on any incompatible change. A new opcode is not one:
+lists without it read as before, and a backend only ever receives ops it
+declares (DESIGN.md 5.1), so `Glyphs` (opcode 8) was added to version 1.
 
 ## 1. Overview
 
@@ -85,6 +87,7 @@ into the named pool; the range they start is given in the "Range" column.
 | Lines | 5 | 13 | n, x1 *off f32*, y1 *off f32*, x2 *off f32*, y2 *off f32*, stroke_mode, stroke *off u8*, width *f32*, cap, ux *f32*, uy *f32* |
 | Rects | 6 | 13 | n, x *off f32*, y *off f32*, w *off f32*, h *off f32*, fill_mode, fill *off u8*, stroke_mode, stroke *off u8*, stroke_wx *f32*, stroke_wy *f32* |
 | Polylines | 7 | 14 | n, counts *off u32*, n_vertices, xy *off f32*, stroke_mode, stroke *off u8*, width *f32*, cap, join, miter_limit *f32*, ux *f32*, uy *f32* |
+| Glyphs | 8 | 15 | n_labels, color_mode, colors *off u8*, rule, label_glyphs *off u32*, n_glyphs, glyphs *off u32*, n_outlines, outlines *off u32*, n_contours, contour_counts *off u32*, n_vertices, xy *off f32* |
 
 Ranges:
 
@@ -95,11 +98,19 @@ Ranges:
 | Lines | x1, y1, x2, y2: `f32[n]` each |
 | Rects | x, y, w, h: `f32[n]` each |
 | Polylines | counts `u32[n]`, xy `f32[2*n_vertices]` (interleaved) |
+| Glyphs | colors: mode 1 `u8[4]`, mode 2 `u8[4*n_labels]`; label_glyphs `u32[n_labels]`; glyphs `u32[3*n_glyphs]`; outlines `u32[3*n_outlines]`; contour_counts `u32[n_contours]`; xy `f32[2*n_vertices]` (interleaved) |
 | paint columns | mode 0: none (offset must be 0, no range); mode 1: one shared color `u8[4]`; mode 2: one color per item `u8[4*n]` |
 
 Enumerations: fill rule `0` nonzero, `1` evenodd; cap `0` butt, `1`
 round, `2` square; join `0` miter, `1` round, `2` bevel; paint mode `0`
 none, `1` shared, `2` per item.
+
+`Glyphs` columns: `glyphs` holds three columns of `n_glyphs` words each,
+one after the other: the outline index of every glyph, then its `x16`,
+then its `y16` (both int32, two's complement); `outlines` holds three
+columns of `n_outlines` words: every outline's mask width `w`, then its
+mask height `h`, then its contour count. Its `color_mode` is a paint mode
+that must be 1 or 2 (a `Glyphs` op always paints).
 
 ## 4. Semantics
 
@@ -161,6 +172,62 @@ vertices are ignored; a polyline whose vertices are all equal is a
 zero-length path, drawn like a zero-length line. Fewer than two vertices
 draw nothing. Polylines have no fill.
 
+**Glyphs.** Filled text as cached coverage masks (DESIGN.md 4.6). The
+op draws `n_labels` labels with the fill rule `rule`; label *i* has color
+`colors[4i:4i+4]` (mode 2; mode 1: the shared color) and the next
+`label_glyphs[i]` glyphs. A glyph *g* has an outline index `k` (into this
+op's outline table), and a position `x16`, `y16`: the top-left corner of
+its mask, in 1/16 pixel. Outline *k* is a polygon in the mask's own
+frame: the next `contours_k` contours, contour *c* the next
+`contour_counts[c]` vertices of `xy`, as in `FillPolygons`; every vertex
+lies in [0, w − 15/16] × [0, h − 15/16], where `w`, `h` (1 to 256) is the
+mask's size in pixels.
+
+*The mask.* For a glyph with outline *k* and position (`x16`, `y16`), let
+`X = floor(x16 / 16)` (an arithmetic shift: `x16 >> 4`), `fx = (x16 −
+16·X) / 16` (that is `(x16 & 15) / 16`, in {0, 1/16, …, 15/16}), and the
+same for `Y` and `fy`. The mask `M` is the `w × h` coverage image of the
+polygon whose vertices are (`u + fx`, `v + fy`) for every vertex (`u`, `v`)
+of outline *k*, each sum computed in float64 (`u` converted exactly from
+float32, `fx` exact; one rounding), filled with `rule` by the
+`FillPolygons` rasterizer on a canvas of `w` × `h` pixels (columns
+[0, w), rows [0, h); a band render still computes the whole mask): `M[j][i]`
+is the coverage that rasterizer gives pixel (*i*, *j*) (exact area, or the
+center sample with antialiasing off), clamped as the rounding rule clamps
+it: at or below 10⁻⁹ it is 0, at or above 1 − 10⁻⁹ it is 1. Mask pixel
+(*i*, *j*) covers device pixel (`X + i`, `Y + j`) (integer arithmetic,
+64-bit). A mask depends only on the outline, `fx`, `fy`, the rule and
+antialiasing, never on `X` or `Y`, so a backend computes it once per render
+and reuses it for every glyph with the same outline and subpixel offset.
+
+*Labels.* A label is **one paint**: its coverage at device pixel *p* is
+`min(1, C)`, where `C` is the float64 sum, starting from 0.0 and in glyph
+order, of `M_g` at *p* over the label's glyphs *g* whose mask covers *p*.
+That coverage is blended once with the label's color by the rounding rule
+(DESIGN.md 6). Pixels outside the target are skipped (masks are clipped to
+the canvas and to the band). Labels are painted in order; two labels that
+overlap blend twice, as two `FillPolygons` items would. The sum equals the
+coverage of the union of the glyphs (what one `FillPolygons` item of all
+of them would paint) where the glyphs do not overlap; lowering emits a
+label as `Glyphs` only when the ink boxes of its glyphs are disjoint, so
+the clamp never applies to lowered lists.
+
+Every backend computes `M` with the same float operations (the polygon
+rasterizer, which all backends already share bit for bit, on exactly
+representable or identically rounded inputs) and sums and blends in the same
+order, so `Glyphs` is byte-identical across backends that implement it.
+
+*Fallback.* For a backend without `Glyphs`, lowering emits, for each label,
+one `FillPolygons` item with the label's color and `rule`, holding every
+contour of its glyphs with the vertices `float32(X + (u + fx))`,
+`float32(Y + (v + fy))` (float64 sums, then one rounding to float32). That
+is the same polygons placed at the same positions; it differs from the
+`Glyphs` op only by that float32 rounding of device coordinates (at most
+2⁻²⁴ relative, 6·10⁻⁵ px at 1000 px) and by coverage being the union's
+rather than the clamped sum of separately rasterized glyphs (equal up to
+float rounding for disjoint glyphs), so both render within 1/255 of each
+other in practice and well within the conformance tolerance.
+
 Batch ops (Circles, Lines, Rects, Polylines) are only emitted when they
 describe the batch exactly; otherwise lowering emits the equivalent
 FillPolygons (capability fallback, DESIGN.md 5.1). The test suite checks
@@ -199,8 +266,21 @@ native validator must accept exactly the same inputs.
    `n_contours` and the sum of `contour_counts` must equal `n_vertices`.
    Polylines: the sum of `counts` must equal `n_vertices`. Only then index
    contours and vertices by running offsets.
+   Glyphs, in this order (a native validator must reject the same inputs;
+   the order only decides the message): color mode and range; rule;
+   `label_glyphs` range, and its sum must equal `n_glyphs`; `glyphs`
+   range (`3*n_glyphs`), and every outline index must be `< n_outlines`
+   (the positions are any int32); `outlines` range (`3*n_outlines`), every
+   `w` and `h` in [1, 256] (`MAX_GLYPH_MASK`), and the sum of the contour
+   counts must equal `n_contours`; `contour_counts` range, and its sum must
+   equal `n_vertices`; `xy` range; then every vertex of outline *k*
+   (contours and vertices taken by running offsets) must satisfy
+   `0 <= u` and `u + 15/16 <= w` and the same for `v` with `h`, compared
+   in float64 (exact). So every mask covers its whole polygon at any
+   subpixel offset, and a mask never has more than 256 × 256 pixels.
 7. **Enumerations.** Paint modes in {0, 1, 2} and offset 0 for mode 0;
    every fill rule byte in {0, 1}; cap and join in {0, 1, 2}.
+   `Glyphs`: `color_mode` in {1, 2} (0 is rejected) and `rule` in {0, 1}.
 8. **Op floats.** Every *f32* field is finite. LayerBegin opacity in
    [0, 1]; widths >= 0; miter_limit >= 1. Radii and rect sizes (`r`, `w`,
    `h`) must be >= 0.
@@ -229,6 +309,11 @@ written. The Python side never mutates a `DisplayList` after
 A validated display list can be rendered without further bounds checks.
 Rendering cost is not bounded by validation, though: backends should still
 clip geometry to the target and may cap the number of edges they process.
+For `Glyphs`, the memory a backend spends on masks must not grow with
+hostile input beyond the list's own size: `prawn-rs` caches at most 64 MiB
+of masks per render (masks past that are recomputed where they are used)
+and accumulates a label in a buffer no larger than the band it is
+rendering; the reference caches masks per band and op table.
 
 ## 6. Precision and limits
 

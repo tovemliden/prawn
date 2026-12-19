@@ -2,7 +2,9 @@
 
 The oracle: a text node lowers exactly like a ``PathShape`` holding
 ``Font.text_path`` of the same string with the same placement and style,
-and a ``TextBatch`` like a ``Group`` of such shapes.
+and a ``TextBatch`` like a ``Group`` of such shapes. That holds for the exact
+route (``glyph_masks=False``), which these tests use; the glyph-mask route
+(``Glyphs`` ops, DISPLAYLIST.md 4) is tested in ``test_glyph_masks.py``.
 """
 
 import threading
@@ -17,10 +19,14 @@ from lowerchecks import filled_area
 
 import prawn as pw
 from prawn import font as pwfont
-from prawn.lower import lower
+from prawn import lower as _lowering
 from prawn.lower.displaylist import DisplayListError, FillPolygons
 
 FONT = pwfont.Font.default()
+
+
+def lower(d: pw.Document) -> _lowering.DisplayList:
+    return _lowering.lower(d, glyph_masks=False)
 
 
 def doc(*children: pw.Node) -> pw.Document:

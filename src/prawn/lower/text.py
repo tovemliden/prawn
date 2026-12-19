@@ -31,7 +31,9 @@ flattens afterwards, so errors come in the same order.
 import array
 import math
 from dataclasses import replace
-from typing import TYPE_CHECKING, NamedTuple
+from functools import partial
+from operator import add
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from prawn.color import Color
 from prawn.errors import ValidationError
@@ -42,8 +44,9 @@ from prawn.font._outline import Outline
 from prawn.geometry import Affine
 from prawn.limits import Limits
 from prawn.lower.budget import charge
-from prawn.lower.displaylist import FillBatch
+from prawn.lower.displaylist import FillBatch, PaintColumn
 from prawn.lower.flatten import flatten_path
+from prawn.lower.glyphmasks import MASK_POSITION_LIMIT, Face, polygons
 from prawn.lower.glyphs import (
     GlyphPlan,
     charge_plan,
@@ -93,13 +96,46 @@ class _Layout(NamedTuple):
 class TextCache:
     """Glyph plans and label layouts of one ``lower()`` call (no locking needed)."""
 
-    __slots__ = ("glyphs", "layouts", "plan_values")
+    __slots__ = ("glyphs", "layouts", "outlines", "plan_values", "runs")
 
     def __init__(self) -> None:
         # (plan or None, outline, radius) per glyph, scale and tolerance
         self.glyphs: dict[tuple[Font, int, float, float], _Glyph] = {}
         self.plan_values = 0
         self.layouts: dict[tuple[Font, str, float, float], _Layout] = {}
+        # (outline segments, largest coordinate magnitude in font units) per string
+        self.runs: dict[tuple[Font, str], tuple[int, float]] = {}
+        # the same per glyph: segments, largest coordinate magnitude
+        self.outlines: dict[Font, tuple[dict[int, int], dict[int, float]]] = {}
+
+    def run_info(self, font: Font, content: str, run: Run, limit: int) -> tuple[int, float]:
+        """Outline segments of a shaped string, checked against ``limit``
+        (``max_path_segments``) as ``text_path`` checks them, and a bound on
+        its coordinates in font units (relative to the pen origin).
+        """
+        info = self.runs.get((font, content))
+        if info is None:
+            per = self.outlines.get(font)
+            if per is None:
+                per = self.outlines[font] = ({}, {})
+            sizes, radii = per
+            glyphs = run.glyphs
+            for g in glyphs:
+                if g not in sizes:
+                    outline = font._outline(g)
+                    sizes[g] = len(outline)
+                    radii[g] = max((abs(v) for seg in outline for v in seg[1:]), default=0.0)
+            extent = max(map(radii.__getitem__, glyphs), default=0.0)
+            extent += max(map(abs, run.offsets), default=0.0)
+            extent += max(map(abs, run.rises), default=0.0)
+            info = (sum(map(sizes.__getitem__, glyphs)), extent)
+            if len(self.runs) < _MAX_LAYOUTS:
+                self.runs[(font, content)] = info
+        if info[0] > limit:
+            raise ValidationError(
+                f"text outlines have more than max_path_segments={limit} segments", "text"
+            )
+        return info
 
     def _glyph(self, font: Font, gid: int, s: float, tol: float) -> _Glyph:
         outline = font._outline(gid)
@@ -270,6 +306,17 @@ def lower_text(
             if path.segments:
                 lowerer.paint_path(path, ctm, parent, node.style, alpha)
             return
+        if lowerer.glyph_masks:
+            labels = _Labels(lowerer, font, ctm, res)
+            entry = labels.place(
+                node.content, node.size, node.x, node.y, node.anchor, node.baseline
+            )
+            if entry is None or _fill_rgba(res.fill, res.fill_opacity) is None:
+                return
+            # fill only: the opacity folds into it (as in Lowerer._paint)
+            labels.add(entry, _fill_rgba(res.fill, res.fill_opacity * a))
+            labels.finish()
+            return
         placer = _Placer(lowerer, font, ctm)
         placed = placer.place(node.content, node.size, node.x, node.y, node.anchor, node.baseline)
         if placed is None or _fill_rgba(res.fill, res.fill_opacity) is None:
@@ -278,6 +325,171 @@ def lower_text(
         _emit_one(lowerer, placer, *placed, _fill_rgba(res.fill, res.fill_opacity * a), res)
         return
     _lower_batch(lowerer, node, ctm, parent, alpha)
+
+
+type _Entry = tuple[str, Run, float, float, float, Path | None]
+"""A placed label: content, shaped run, scale, pen origin, and (near the float
+range only) its validated outline ``Path``."""
+
+
+class _Labels:
+    """The filled labels of one node, in order: glyph masks or the exact route.
+
+    ``place`` (pass 1) shapes and checks a label as ``text_path`` would;
+    ``add`` (pass 2) routes it: a label whose layout may use masks
+    (``glyphmasks``) becomes glyphs of a ``Glyphs`` op, or, for a backend
+    without that op, the same glyphs as one ``FillPolygons`` item; any
+    other label takes the exact route (``prawn.lower.glyphs``) into a
+    ``FillPolygons`` item. ``finish`` emits the ops, consecutive labels of
+    one route sharing an op.
+    """
+
+    __slots__ = (
+        "colors",
+        "counts",
+        "ctm",
+        "face",
+        "face_s",
+        "font",
+        "ids",
+        "limit",
+        "lowerer",
+        "m",
+        "native",
+        "open",
+        "placer",
+        "rule",
+        "segments",
+        "tol",
+        "xs",
+        "ys",
+    )
+
+    def __init__(self, lowerer: Lowerer, font: Font, ctm: Affine, res: Resolved) -> None:
+        self.lowerer = lowerer
+        self.font = font
+        self.ctm = ctm
+        self.placer = _Placer(lowerer, font, ctm)
+        self.rule = _EVENODD if res.fill_rule == "evenodd" else _NONZERO
+        self.native = "Glyphs" in lowerer.ops
+        self.m = (ctm.a, ctm.b, ctm.c, ctm.d)
+        self.tol = lowerer.tolerance
+        self.face_s = math.nan
+        self.face: Face | None = None
+        # ops in order: a FillBatch, or [first label, first glyph] of a run of
+        # labels in the glyph columns below
+        self.segments: list[FillBatch | list[int]] = []
+        self.counts: array.array[int] = array.array("I")  # glyphs per label
+        self.colors = bytearray()  # per label
+        self.ids: array.array[int] = array.array("I")  # outline serial per glyph
+        self.xs: list[float] = []  # mask corner per glyph, 1/16 px, before flooring
+        self.ys: list[float] = []
+        self.open = False  # the last segment is a run of glyph labels
+        self.limit = Limits.current().max_path_segments
+
+    def place(
+        self,
+        content: str,
+        size: float,
+        x: float,
+        y: float,
+        anchor: TextAnchor,
+        baseline: TextBaseline,
+    ) -> _Entry | None:
+        """Shape, check and place one label (pass 1); None if it has no outline segments."""
+        font = self.font
+        run = font._run(content, True, True, 3)
+        s, x0, y0 = font._origin(run, size, x, y, anchor, baseline)
+        segments, extent = self.placer.cache.run_info(font, content, run, self.limit)
+        if not segments:
+            return None
+        if not max(abs(x0), abs(y0)) + extent * abs(s) < _FINITE:  # also NaN
+            return content, run, s, x0, y0, font._place(run, s, x0, y0)  # validates
+        return content, run, s, x0, y0, None
+
+    def _fill(self) -> FillBatch:
+        seg = self.segments[-1] if self.segments else None
+        if isinstance(seg, FillBatch):
+            return seg
+        batch = FillBatch()
+        self.segments.append(batch)
+        self.open = False
+        return batch
+
+    def add(self, entry: _Entry, rgba: bytes | None) -> None:
+        """Route one placed label (pass 2), painted with ``rgba`` (None: skipped)."""
+        if rgba is None:
+            return
+        content, run, s, x0, y0, path = entry
+        if path is None:
+            face = self.face
+            if face is None or s != self.face_s:
+                face = self.face = self.lowerer.mask_cache.face(self.font, s, self.m, self.tol)
+                self.face_s = s
+            lay = face.layouts.get(content)
+            if lay is None:
+                lay = self.lowerer.mask_cache.layout(face, content, run)
+            if lay.ok:
+                c = self.ctm
+                ox = c.a * x0 + c.c * y0 + c.e
+                oy = c.b * x0 + c.d * y0 + c.f
+                r = lay.reach
+                if abs(ox) + r < MASK_POSITION_LIMIT and abs(oy) + r < MASK_POSITION_LIMIT:
+                    # mask corners in 1/16 px: floor(16 * origin + 0.5 + offset), floored
+                    # when the op is emitted
+                    shift: Any = partial(add, 16.0 * ox + 0.5)
+                    xs = map(shift, lay.gx)
+                    shift_y: Any = partial(add, 16.0 * oy + 0.5)
+                    ys = map(shift_y, lay.gy)
+                    if self.native:
+                        if not self.open:
+                            self.segments.append([len(self.counts), len(self.ids)])
+                            self.open = True
+                        self.counts.append(len(lay.ids))
+                        self.colors += rgba
+                        self.ids.extend(lay.ids)
+                        self.xs += xs
+                        self.ys += ys
+                    else:
+                        floor = math.floor
+                        counts, xy = polygons(
+                            lay.masks(face), list(map(floor, xs)), list(map(floor, ys))
+                        )
+                        self._fill().add_flat(rgba, self.rule, counts, xy)
+                    return
+        placer = self.placer
+        lay_or_path = path
+        if lay_or_path is None:
+            lay_or_path = placer.cache.layout(self.font, content, run, s, placer.tol)
+        counts, xy = placer.contours(lay_or_path, s, x0, y0)
+        self._fill().add_flat(rgba, self.rule, counts, xy)
+
+    def finish(self) -> None:
+        """Emit the ops of the labels added, in order."""
+        builder = self.lowerer.builder
+        segments = self.segments
+        for n, seg in enumerate(segments):
+            if isinstance(seg, FillBatch):
+                builder.fill_polygons(seg)
+                continue
+            lo, g0 = seg
+            nxt = next((t for t in segments[n + 1 :] if isinstance(t, list)), None)
+            hi, g1 = nxt if nxt is not None else (len(self.counts), len(self.ids))
+            colors = bytes(self.colors[4 * lo : 4 * hi])
+            paint = (
+                PaintColumn.shared(colors[:4])
+                if colors == colors[:4] * (hi - lo)
+                else PaintColumn.per_item(colors)
+            )
+            builder.glyphs(
+                None,
+                paint,
+                self.rule,
+                self.counts[lo:hi],
+                self.ids[g0:g1],
+                array.array("i", map(math.floor, self.xs[g0:g1])),
+                array.array("i", map(math.floor, self.ys[g0:g1])),
+            )
 
 
 def _emit_one(
@@ -312,6 +524,9 @@ def _lower_batch(
     font = get_font(node.font_family)
     if _stroke_visible(res, strokes):
         _lower_stroked_batch(lowerer, node, font, ctm, res, a)
+        return
+    if lowerer.glyph_masks:
+        _lower_masked_batch(lowerer, node, font, ctm, res, a)
         return
     placer = _Placer(lowerer, font, ctm)
     xs, ys, sizes = node.x.tolist(), node.y.tolist(), node.size.tolist()
@@ -363,6 +578,62 @@ def _lower_batch(
             batch.add_flat(rgba, rule, counts, xy)
     if len(batch):
         lowerer.builder.fill_polygons(batch)
+    if a < 1.0:
+        lowerer.builder.layer_end()
+
+
+def _lower_masked_batch(
+    lowerer: Lowerer, node: TextBatch, font: Font, ctm: Affine, res: Resolved, a: float
+) -> None:
+    """A filled batch through ``_Labels``: the same passes, opacity and colors as
+    ``_lower_batch``."""
+    fills = node.fill_colors
+    labels = _Labels(lowerer, font, ctm, res)
+    xs, ys, sizes = node.x.tolist(), node.y.tolist(), node.size.tolist()
+    anchor, baseline = node.anchor, node.baseline
+    # Pass 1, as text_path for every label: shape, check and place.
+    index: list[int] = []
+    entries: list[_Entry] = []
+    place = labels.place
+    for i, content in enumerate(node.texts):
+        if not content or sizes[i] == 0.0:
+            continue
+        entry = place(content, sizes[i], xs[i], ys[i], anchor, baseline)
+        if entry is not None:
+            index.append(i)
+            entries.append(entry)
+    if not entries:
+        return
+    k = res.fill_opacity
+    shared = _fill_rgba(res.fill, k) if fills is None else None
+
+    def color(i: int, k: float) -> bytes | None:
+        if fills is None:
+            return shared if k == res.fill_opacity else _fill_rgba(res.fill, k)
+        if k <= 0.0:
+            return None
+        r, g, b, alpha_byte = fills[4 * i : 4 * i + 4]
+        rgba = bytes((r, g, b, scale_alpha(alpha_byte, k)))
+        return rgba if rgba[3] else None
+
+    # Pass 2: route and emit. One label folds the batch opacity, like a one-child group.
+    if len(entries) == 1:
+        i = index[0]
+        if color(i, k) is not None:
+            labels.add(entries[0], color(i, k * a))
+            labels.finish()
+        return
+    if a < 1.0:
+        lowerer.builder.layer_begin(a)
+    add = labels.add
+    if fills is None:
+        if shared is not None:
+            for entry in entries:
+                add(entry, shared)
+    else:
+        for i, entry in zip(index, entries, strict=True):
+            add(entry, color(i, k))
+    labels.finish()
     if a < 1.0:
         lowerer.builder.layer_end()
 

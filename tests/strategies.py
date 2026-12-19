@@ -442,3 +442,86 @@ def extreme_svg_documents() -> st.SearchStrategy[pw.Document]:
     )
     size = st.floats(min_value=5e-324, allow_nan=False, allow_infinity=False)
     return st.builds(pw.Document, size, size, children=st.lists(leaf, max_size=4))
+
+
+# --- raw display lists with Glyphs ops (DISPLAYLIST.md 4, "Glyphs") ---
+
+
+@st.composite
+def _glyph_outline(draw: st.DrawFn) -> tuple[int, int, list[list[float]]]:
+    """A mask size and contours whose vertices lie in [0, w - 15/16] x [0, h - 15/16]."""
+    w = draw(st.one_of(st.integers(1, 9), st.sampled_from([1, 2, 16, 40])))
+    h = draw(st.one_of(st.integers(1, 9), st.sampled_from([1, 2, 16, 40])))
+
+    def coord(limit: float) -> st.SearchStrategy[float]:
+        exact = st.sampled_from([v for v in (0.0, limit, limit / 2, 0.5, 1.0) if v <= limit])
+        return st.one_of(exact, st.floats(0.0, limit, width=32))
+
+    contours = draw(
+        st.lists(
+            st.lists(st.tuples(coord(w - 15 / 16), coord(h - 15 / 16)), min_size=1, max_size=6),
+            max_size=3,
+        )
+    )
+    return w, h, [[v for p in c for v in p] for c in contours]
+
+
+@st.composite
+def glyph_display_lists(draw: st.DrawFn) -> tuple[object, int, int]:
+    """(DisplayList, width, height): Glyphs ops (sometimes sharing a table) on small canvases.
+
+    Positions run from left of / above the canvas to past it, labels hold
+    any glyphs (also overlapping ones, where the clamped sum matters), and
+    some ops sit in a layer or follow a polygon fill.
+    """
+    from prawn.lower.displaylist import Builder, FillBatch, PaintColumn
+
+    width = draw(st.integers(4, 40))
+    height = draw(st.integers(4, 40))
+    bg = draw(st.one_of(st.none(), colors()))
+    b = Builder(float(width), float(height), bg)
+    outlines = draw(st.lists(_glyph_outline(), min_size=1, max_size=4))
+    table = b.glyph_table(
+        array.array("I", [o[0] for o in outlines]),
+        array.array("I", [o[1] for o in outlines]),
+        array.array("I", [len(o[2]) for o in outlines]),
+        array.array("I", [len(c) // 2 for o in outlines for c in o[2]]),
+        array.array("f", [v for o in outlines for c in o[2] for v in c]),
+    )
+    rgba = st.builds(
+        lambda c, a: bytes([*c, a]),
+        st.tuples(*[st.integers(0, 255)] * 3),
+        st.one_of(st.integers(0, 255), st.just(255)),
+    )
+    pos = st.integers(-16 * 50, 16 * 45)
+    layer = draw(st.booleans())
+    if draw(st.booleans()):
+        fb = FillBatch()
+        fb.add(draw(rgba), 0, [[0, 0, width / 2, 1, 3, height - 0.5]])
+        b.fill_polygons(fb)
+    if layer:
+        b.layer_begin(draw(st.floats(0.0, 1.0)))
+    for _ in range(draw(st.integers(1, 2))):
+        counts = draw(st.lists(st.integers(0, 4), min_size=0, max_size=4))
+        n = sum(counts)
+        if draw(st.booleans()):
+            paint = PaintColumn.shared(draw(rgba))
+        else:
+            paint = PaintColumn.per_item(b"".join(draw(rgba) for _ in counts))
+        clustered = draw(st.booleans())  # neighbours, like the glyphs of a label
+        x0, y0 = draw(pos), draw(pos)
+        xs = [x0 + 16 * 3 * i + draw(st.integers(-20, 20)) if clustered else draw(pos)
+              for i in range(n)]  # fmt: skip
+        ys = [y0 + draw(st.integers(-20, 20)) if clustered else draw(pos) for _ in range(n)]
+        b.glyphs(
+            table,
+            paint,
+            draw(st.integers(0, 1)),
+            array.array("I", counts),
+            array.array("I", [draw(st.integers(0, len(outlines) - 1)) for _ in range(n)]),
+            array.array("i", xs),
+            array.array("i", ys),
+        )
+    if layer:
+        b.layer_end()
+    return b.finish(), width, height
