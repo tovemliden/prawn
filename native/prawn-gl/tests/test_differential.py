@@ -212,3 +212,24 @@ def test_raw_display_lists_render_byte_identically(data: st.DataObject, antialia
     ReferenceBackend().render(dl, ref, antialias=antialias)
     GLBackend().render(dl, out, antialias=antialias)
     assert out == ref
+
+
+def test_aliased_ring_with_a_sub_ulp_hole() -> None:
+    # Found by test_raw_display_lists_render_byte_identically in CI: a ring
+    # (r = 1e-30, stroke width 1e-30) centered on a pixel center, aliased.
+    # In the reference cx - hole - 0.5 rounds the hole away; the shader must
+    # do the same roundings (precise), not reassociate them.
+    dl = DisplayList.from_bytes(
+        bytes.fromhex(
+            "505241574e444c000100000040000000000000000000f03f000000000000f03f"
+            "00000000010000000b0000000600000000000000040000000000000000000000"
+            "040000000b000000020000000000000002000000040000000000000000000000"
+            "01000000000000006042a20d000000000000003f000000000000003f00000000"
+            "6042a20d000000ff"
+        )
+    )
+    ref = pw.Image(1, 1)
+    out = pw.Image(1, 1)
+    ReferenceBackend().render(dl, ref, antialias=False)
+    GLBackend().render(dl, out, antialias=False)
+    assert out == ref

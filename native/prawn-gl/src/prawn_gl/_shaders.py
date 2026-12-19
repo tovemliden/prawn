@@ -358,15 +358,17 @@ void main() {
     if (u_aa == 0) {
         precise double dy = double(j) + 0.5LF - cy;
         if (abs(dy) > r_out) discard;
-        double half_ = s_of(dy, r_out);
-        double a = max(0.0LF, ceil(cx - half_ - 0.5LF));
-        double b = min(double(u_width), floor(cx + half_ - 0.5LF) + 1.0LF);
+        // precise: the reference's left-to-right roundings (a sub-ulp hole
+        // must vanish exactly as it does there, not by reassociation)
+        precise double half_ = s_of(dy, r_out);
+        precise double a = max(0.0LF, ceil(cx - half_ - 0.5LF));
+        precise double b = min(double(u_width), floor(cx + half_ - 0.5LF) + 1.0LF);
         double di = double(i);
         if (!(a <= di && di < b)) discard;
         if (r_in > 0.0LF && abs(dy) < r_in) {
-            double hole = s_of(dy, r_in);
-            double h0 = floor(cx - hole - 0.5LF) + 1.0LF;
-            double h1 = ceil(cx + hole - 0.5LF);
+            precise double hole = s_of(dy, r_in);
+            precise double h0 = floor(cx - hole - 0.5LF) + 1.0LF;
+            precise double h1 = ceil(cx + hole - 0.5LF);
             if (h1 > h0 && h0 <= di && di < h1) discard;
         }
         paint(v_rgba, 1.0LF);

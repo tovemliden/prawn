@@ -411,6 +411,15 @@ class AggDraw(Adapter):
     name = "aggdraw (AGG)"
     modules = ("aggdraw", "PIL", "numpy")
 
+    def warm_up_text(self) -> None:
+        """Draw one glyph, so aggdraw initializes its FreeType before Skia (see ``adapters``)."""
+        import aggdraw
+        from PIL import Image
+
+        d = aggdraw.Draw(Image.new("RGB", (8, 8), "white"))
+        d.text((0, 0), "a", aggdraw.Font((0, 0, 0), FONT, 8))
+        d.flush()
+
     def draw(self, scene: Scene) -> Any:
         import aggdraw
         from PIL import Image
@@ -692,11 +701,18 @@ def adapters() -> list[Adapter]:
         out.append(Prawn(f"{k} 1 thread", _single(k), "the same kernels on one thread"))
     out.append(Prawn("gl", "gl", "prawn-gl (here a software renderer)"))
     out.append(Prawn("reference", "reference", "pure Python"))
+    agg = AggDraw()
+    if agg.available():
+        # skia-python and aggdraw each carry FreeType; a process in which
+        # Skia draws text before aggdraw first does aborts at exit
+        # ("munmap_chunk(): invalid pointer"), with or without prawn. Letting
+        # aggdraw draw text first avoids it.
+        agg.warm_up_text()
     out += [
         Skia(),
         Cairo(),
         OpenCV(),
-        AggDraw(),
+        agg,
         Pillow(1),
         Pillow(4),
         Matplotlib(),
